@@ -333,6 +333,20 @@ describe("measurements without taps (D23)", () => {
     await s.running;
   });
 
+  it("a slow torch-on is no watchdog: the session starts, the camera stays", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: "no_finger" }] });
+    s.scene.rgb = DARK;
+    await s.advance(3);
+    s.state.delayMs = 1500; // the frame loop waits this long for the torch constraint
+    s.control()?.startNow();
+    await s.advance(3);
+    expect(s.of("camera-end")).toHaveLength(0);
+    expect(s.sessions()).toBe(2);
+    s.control()?.stop("user");
+    await s.advance(3);
+    await s.running;
+  });
+
   it("which result keeps the camera watching", () => {
     const r = (status: string, failure_reason: string | null) => ({ status, failure_reason }) as never;
     expect(nextAfter(r("completed", null))).toBe("arming");
