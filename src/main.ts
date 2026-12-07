@@ -72,7 +72,9 @@ const wave = new WaveView(byId<HTMLCanvasElement>("wave"));
 const debug = new DebugPanel();
 const worker = new Worker(new URL("./worker/worker.ts", import.meta.url), { type: "module" });
 const send = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
-const motion = new MotionSource((g) => send({ type: "accel", g }));
+const motion = new MotionSource((g) => {
+  if (phase === "running" && !replaying) send({ type: "accel", g });
+});
 
 let phase: Phase = "loading";
 let prefs: Prefs | null = loadPrefs();
@@ -84,6 +86,8 @@ let wakeLockState = "not requested";
 let lastState: string | null = null;
 let current: { id: string; recording: Recording } | null = null;
 let replaying = false;
+/** Set by Stop or by hiding the page while the camera is still being opened (no worker session yet). */
+let startCancelled = false;
 let cameraLabels: string[] = [];
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
@@ -147,14 +151,14 @@ function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
   }
 }
 
-function showResult(r: SessionResult): void {
+function showResult(r: SessionResult | null): void {
   const v = resultView(r);
-  const ok = r.status === "completed";
+  const ok = r?.status === "completed";
   ui.result.classList.toggle("failed", !ok);
   ui.rBpm.textContent = v.headline;
   ui.rUnit.hidden = !ok;
   ui.rQuality.textContent = v.quality;
-  ui.rQuality.className = `r-quality ${r.quality ?? ""}`;
+  ui.rQuality.className = `r-quality ${r?.quality ?? ""}`;
   ui.rNotes.replaceChildren(...v.notes.map((n) => h("p", {}, n)));
   ui.rDoctor.textContent = DOCTOR_TEXT;
   ui.refStart.value = "";
@@ -270,6 +274,7 @@ async function requestWakeLock(): Promise<void> {
 async function startMeasurement(): Promise<void> {
   if (phase === "running" || !prefs) return;
   replaying = false;
+  startCancelled = false;
   resetStage();
   debug.reset();
   motion.reset();
@@ -279,14 +284,21 @@ async function startMeasurement(): Promise<void> {
   let stream: MediaStream;
   try {
     stream = await openCamera(prefs.cameraId);
+    if (startCancelled) {
+      stopStream(stream);
+      throw new DOMException("stopped while opening the camera", "AbortError");
+    }
   } catch (e) {
     await releaseCapture();
     setPhase("idle");
     ui.state.textContent = STATE_TEXT.IDLE;
-    ui.hint.textContent = describeError(e);
+    ui.hint.textContent = (e as Error).name === "AbortError" ? "" : describeError(e);
     return;
   }
   const track = stream.getVideoTracks()[0];
+  if (prefs.cameraLabel && track.label && track.label !== prefs.cameraLabel) {
+    ui.hint.textContent = `Выбранная камера недоступна — снимает «${track.label}». Проверьте настройку.`;
+  }
   if (cameraLabels.length === 0) {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -336,13 +348,13 @@ async function startReplay(name: string, text: string): Promise<void> {
   ui.measure.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
-async function onDone(result: SessionResult, recording: Recording): Promise<void> {
+async function onDone(result: SessionResult | null, recording: Recording): Promise<void> {
   await releaseCapture();
   recording.errors_page = pageErrors.splice(0);
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
   current = { id, recording };
   showResult(result);
-  debug.showResult(result);
+  if (result) debug.showResult(result);
   setPhase("done");
   try {
     await putSession(id, recording);
@@ -387,7 +399,9 @@ async function renderSessions(): Promise<void> {
       const play = h("button", { type: "button" }, "Проиграть");
       save.onclick = async () => {
         const rec = await getRecording(m.id);
-        if (rec) await saveRecording(rec);
+        if (!rec) return;
+        const how = await saveRecording(rec);
+        if (how === "downloaded") save.textContent = "Скачано";
       };
       play.onclick = async () => {
         const rec = await getRecording(m.id);
@@ -443,12 +457,14 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
 worker.onerror = (e) => {
   ui.fatal.hidden = false;
   ui.fatal.textContent = `Ошибка воркера: ${e.message}`;
+  if (phase === "running") void releaseCapture().then(() => setPhase("idle"));
 };
 
 // ----- wiring -----
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && phase === "running") {
+    startCancelled = true;
     send({ type: "stop", reason: "hidden" });
     previewTrack?.stop();
   }
@@ -459,7 +475,10 @@ ui.camera.onchange = () => void startSetupPreview();
 ui.setupDone.onclick = closeSetup;
 ui.settings.onclick = openSetup;
 ui.start.onclick = onStart;
-ui.stop.onclick = () => send({ type: "stop", reason: "user" });
+ui.stop.onclick = () => {
+  startCancelled = true;
+  send({ type: "stop", reason: "user" });
+};
 ui.save.onclick = () => void onSave();
 ui.again.onclick = () => {
   setPhase("idle");

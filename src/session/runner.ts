@@ -13,7 +13,6 @@ import {
   META_LEN,
   type SessionResult,
 } from "../core/codes";
-import { roundFeature } from "../platform/features";
 import { type EventRecord, type FrameRecord, frameRecord, type SessionConfig, type UpdateRecord } from "./recording";
 
 /** The part of `PpgCore` (vendor/ppg-core) a session needs. */
@@ -34,7 +33,7 @@ export interface FrameInput {
   /** GridArray layout, values already rounded by `roundFeature` (NaN = unknown clipping). */
   grid: Float64Array;
   dropped: number;
-  /** g; NaN = no sensor. Rounded here by `roundFeature` before the core and the recording see it. */
+  /** g; NaN = no sensor. Stored as given: the camera path rounds it (`roundFeature`) to keep recordings small. */
   accel: number;
   /** 0..1; NaN = unknown. */
   torch: number;
@@ -50,7 +49,8 @@ export interface RunnerOptions {
 }
 
 export interface SessionEnd {
-  result: SessionResult;
+  /** Null only when the core failed (a panic): the recording is still kept. */
+  result: SessionResult | null;
   resultUnrounded: unknown;
 }
 
@@ -123,7 +123,7 @@ export class SessionRunner {
 
   frame(f: FrameInput): CoreUpdate {
     for (const e of this.pending.splice(0)) this.deliver(f.tS, e.type, e.value);
-    const accel = roundFeature(f.accel);
+    const accel = f.accel;
     this.grid32.set(f.grid);
     this.meta.fill(Number.NaN);
     this.meta[0] = f.dropped;

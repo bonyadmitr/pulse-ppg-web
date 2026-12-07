@@ -8,7 +8,7 @@ import initCore, { core_version, PpgCore } from "../../vendor/ppg-core/ppg_wasm.
 import wasmUrl from "../../vendor/ppg-core/ppg_wasm_bg.wasm?url";
 import type { DebugSnapshot, EventName } from "../core/codes";
 import { DropCounter } from "../platform/drops";
-import { type FrameDesc, gridFeatures, isSupportedFormat, yuvConversion } from "../platform/features";
+import { type FrameDesc, gridFeatures, isSupportedFormat, roundFeature, yuvConversion } from "../platform/features";
 import { frameGrid, parseRecording, type SessionConfig } from "../session/recording";
 import { type CoreApi, SessionRunner } from "../session/runner";
 import { LiveSession } from "./live-session";
@@ -23,6 +23,14 @@ const FIRST_FRAME_S = 3;
 /** Torch at most 60 s by the system clock (spec §4.12, A6). */
 const TORCH_MAX_S = 60;
 const TORCH_CHECK_S = 1;
+/** The torch limit counts from the first frame, as the core's budget does; the torch goes on just before it. */
+const TORCH_GRACE_S = 1;
+/** The torch stays off this long although re-enabled (heat): TORCH_UNAVAILABLE. */
+const TORCH_GIVE_UP_S = 3;
+/** A finished session does not wait longer than this for the torch-off constraint (the track stop follows). */
+const TORCH_OFF_WAIT_MS = 500;
+/** No devicemotion sample this long: the accelerometer is unknown (NaN). */
+const ACCEL_STALE_MS = 500;
 const WATCH_TICK_MS = 250;
 
 const post = (m: FromWorker): void => self.postMessage(m);
@@ -30,10 +38,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let version = "";
 let accelG = Number.NaN;
+let accelWall = Number.NEGATIVE_INFINITY;
 let active: Active | null = null;
 
 interface Active {
-  session: LiveSession;
+  /** Null while the camera session is still being set up. */
+  session: LiveSession | null;
   stop(reason: StopReason): void;
 }
 
@@ -73,58 +83,87 @@ function frameDesc(frame: VideoFrame): FrameDesc {
 
 async function runCamera(track: MediaStreamTrack, config: SessionConfig, meta: Record<string, unknown>) {
   const created = new Date().toISOString();
+  let stopRequested: StopReason | null = null;
+  active = { session: null, stop: (reason) => (stopRequested = reason) };
   const caps = (track.getCapabilities?.() ?? {}) as MediaTrackCapabilities & {
     torch?: boolean;
     whiteBalanceMode?: string[];
   };
-  const wb = caps.whiteBalanceMode?.includes("manual") ? await apply(track, { whiteBalanceMode: "manual" }) : "absent";
+  let wb = caps.whiteBalanceMode?.includes("manual") ? await apply(track, { whiteBalanceMode: "manual" }) : "absent";
+  const wbMode = (track.getSettings() as MediaTrackSettings & { whiteBalanceMode?: string }).whiteBalanceMode;
+  if (wb === "ok" && wbMode !== "manual") wb = `not applied (${wbMode ?? "?"})`;
   const torch = caps.torch === true ? await apply(track, { torch: true }) : "absent";
   const { core, session } = newSession({ ...config, wb_locked: wb === "ok" }, true);
   const runner = session.runner;
   const drops = new DropCounter();
-  const info: Record<string, unknown> = {
-    ...meta,
-    created,
-    capabilities: caps,
-    wb_manual: wb,
-    torch,
-  };
-  accelG = Number.NaN;
+  const info: Record<string, unknown> = { ...meta, created, capabilities: caps, wb_manual: wb, torch };
   post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
   session.note("platform", `white balance manual: ${wb}; torch: ${torch}`, null);
 
   let torchKept = torch === "ok";
   const startWall = performance.now();
-  let torchWall = torchKept ? startWall : null;
+  let firstFrameWall: number | null = null;
   let lastFrameWall: number | null = null;
   let lastTorchCheck = startWall;
+  let torchOffSince: number | null = null;
   let reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
   let finished = false;
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  const torchOff = async (why: string) => {
-    if (torchWall === null && !torchKept) return;
+  const torchOff = (why: string): Promise<void> => {
+    if (!torchKept) return Promise.resolve();
     torchKept = false;
-    torchWall = null;
-    session.note("platform", `torch off (${why}): ${await apply(track, { torch: false })}`);
+    return apply(track, { torch: false }).then((r) => session.note("platform", `torch off (${why}): ${r}`));
   };
 
+  /** Ends the session whatever throws: torch off and the track stopped first, the page always gets an answer. */
   const finish = async (why: string) => {
     if (finished) return;
     finished = true;
     clearInterval(timer);
-    if (!runner.ended) runner.event("INTERRUPTED");
+    const off = torchOff(why);
+    try {
+      if (!runner.ended && runner.lastFrameT !== null) runner.event("INTERRUPTED");
+    } catch (e) {
+      session.note("error", `core: ${(e as Error).message}`);
+    }
     session.note("platform", `end: ${why}`);
-    await torchOff(why);
-    info.settings_end = track.getSettings();
-    session.finish("app", info);
+    await Promise.race([off, sleep(TORCH_OFF_WAIT_MS)]);
+    try {
+      info.settings_end = track.getSettings();
+    } catch {
+      // track already gone
+    }
     reader?.cancel().catch(() => {});
     track.stop();
-    core.free();
-    if (active?.session === session) active = null;
+    try {
+      session.finish("app", info);
+    } finally {
+      core.free();
+      if (active?.session === session) active = null;
+    }
   };
 
   if (torch !== "ok") runner.event("TORCH_UNAVAILABLE");
+
+  const keepTorch = async (now: number) => {
+    if (torchOn(track)) {
+      torchOffSince = null;
+      return;
+    }
+    torchOffSince ??= now;
+    const r = await apply(track, { torch: true });
+    if (finished || !torchKept) return;
+    if (torchOn(track)) {
+      session.note("platform", "torch went off, re-enabled");
+      torchOffSince = null;
+      runner.event("TORCH_LEVEL_CHANGED", 1);
+    } else if (performance.now() - torchOffSince > TORCH_GIVE_UP_S * 1000) {
+      session.note("platform", `torch stays off (${r})`);
+      torchKept = false;
+      runner.event("TORCH_UNAVAILABLE");
+    }
+  };
 
   timer = setInterval(() => {
     const now = performance.now();
@@ -133,21 +172,17 @@ async function runCamera(track: MediaStreamTrack, config: SessionConfig, meta: R
       void finish("no frames");
     } else if (lastFrameWall !== null && now - lastFrameWall > WATCHDOG_S * 1000) {
       void finish("watchdog: no frame for 1 s");
-    } else if (torchWall !== null && now - torchWall > TORCH_MAX_S * 1000) {
+    } else if (firstFrameWall !== null && now - firstFrameWall > (TORCH_MAX_S + TORCH_GRACE_S) * 1000) {
       void finish("torch limit 60 s");
     } else if (torchKept && now - lastTorchCheck >= TORCH_CHECK_S * 1000) {
       lastTorchCheck = now;
-      if (!torchOn(track)) {
-        void apply(track, { torch: true }).then((r) => {
-          if (finished || !torchKept) return;
-          session.note("platform", `torch went off, re-enabled: ${r}`);
-          if (r === "ok") runner.event("TORCH_LEVEL_CHANGED", 1);
-        });
-      }
+      void keepTorch(now);
     }
   }, WATCH_TICK_MS);
 
-  active = { session, stop: (reason) => void finish(reason === "hidden" ? "page hidden" : "stopped by user") };
+  const stop = (reason: StopReason) => void finish(reason === "hidden" ? "page hidden" : "stopped by user");
+  active = { session, stop };
+  if (stopRequested) stop(stopRequested);
 
   try {
     if (typeof MediaStreamTrackProcessor === "undefined") throw new Error("MediaStreamTrackProcessor is missing");
@@ -166,7 +201,7 @@ async function runCamera(track: MediaStreamTrack, config: SessionConfig, meta: R
       const tS = frame.timestamp / 1e6;
       try {
         const d = frameDesc(frame);
-        if (!desc || d.format !== desc.format || d.width !== desc.width || d.height !== desc.height) {
+        if (!desc || (Object.keys(d) as (keyof FrameDesc)[]).some((k) => d[k] !== desc?.[k])) {
           if (!isSupportedFormat(d.format)) throw new Error(`frame format ${d.format} is not supported`);
           desc = d;
           const conv = yuvConversion(d.matrix, d.fullRange);
@@ -186,18 +221,20 @@ async function runCamera(track: MediaStreamTrack, config: SessionConfig, meta: R
       }
       if (finished) break;
       lastFrameWall = performance.now();
+      firstFrameWall ??= lastFrameWall;
+      const fresh = lastFrameWall - accelWall < ACCEL_STALE_MS;
       const u = session.frame(
         {
           tS,
           grid,
           dropped: drops.push(tS),
-          accel: accelG,
+          accel: fresh ? roundFeature(accelG) : Number.NaN,
           torch: torchOn(track) ? 1 : 0,
           lensId: 0,
         },
         lastFrameWall - t0,
       );
-      if (u.command.type === "TORCH_OFF") await torchOff("core command");
+      if (u.command.type === "TORCH_OFF") void torchOff("core command");
       if (runner.ended) break;
     }
     await finish(runner.ended ? "session ended" : "camera stream ended");
@@ -283,9 +320,12 @@ async function runReplay(name: string, text: string, speed: number) {
     session.note("error", `${(e as Error).name}: ${(e as Error).message}`);
     if (!runner.ended && runner.lastFrameT !== null) runner.event("INTERRUPTED");
   }
-  session.finish("replay", { created, replay_of: name, emulated_source: rec.emulated, speed });
-  core.free();
-  if (active?.session === session) active = null;
+  try {
+    session.finish("replay", { created, replay_of: name, emulated_source: rec.emulated, speed });
+  } finally {
+    core.free();
+    if (active?.session === session) active = null;
+  }
 }
 
 function busy(): boolean {
@@ -299,6 +339,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   switch (m.type) {
     case "accel":
       accelG = m.g;
+      accelWall = performance.now();
       break;
     case "stop":
       active?.stop(m.reason);
@@ -308,7 +349,11 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         m.track.stop();
         break;
       }
-      void runCamera(m.track, m.config, { ...m.meta, core: version });
+      void runCamera(m.track, m.config, { ...m.meta, core: version }).catch((e) => {
+        m.track.stop();
+        active = null;
+        post({ type: "error", message: `camera session: ${(e as Error).message}` });
+      });
       break;
     case "replay":
       if (busy()) break;
@@ -317,8 +362,8 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   }
 };
 
-self.addEventListener("error", (e) => active?.session.note("error", `worker: ${e.message}`));
-self.addEventListener("unhandledrejection", (e) => active?.session.note("error", `worker: ${String(e.reason)}`));
+self.addEventListener("error", (e) => active?.session?.note("error", `worker: ${e.message}`));
+self.addEventListener("unhandledrejection", (e) => active?.session?.note("error", `worker: ${String(e.reason)}`));
 
 initCore({ module_or_path: wasmUrl })
   .then(() => {

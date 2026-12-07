@@ -36,5 +36,5 @@ export type FromWorker =
   | { type: "grid"; grid: number[] }
   | { type: "debug"; snapshot: DebugSnapshot; stats: Stats }
   | { type: "log"; entry: LogEntry }
-  | { type: "done"; result: SessionResult; recording: Recording }
+  | { type: "done"; result: SessionResult | null; recording: Recording }
   | { type: "error"; message: string };

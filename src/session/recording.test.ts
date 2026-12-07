@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseRecording } from "./recording";
+import { gridFeatures } from "../platform/features";
+import { frameGrid, frameRecord, parseRecording } from "./recording";
 
 const frame = (t: number) => ({
   t_s: t,
@@ -9,6 +10,24 @@ const frame = (t: number) => ({
 
 const file = (extra: Record<string, unknown>, events: unknown[]) =>
   JSON.stringify({ ...extra, input: { frames: [frame(1), frame(1.02)], events } });
+
+describe("frame values through a saved recording", () => {
+  it("come back bit-identical, as float64 and as the float32 the core gets", () => {
+    const w = 64;
+    const buf = new Uint8Array(w * 48 * 4).map((_, i) => (i * 37 + (i >> 7)) % 256);
+    const grid = gridFeatures(buf, [{ offset: 0, stride: w * 4 }], {
+      format: "RGBA",
+      width: w,
+      height: 48,
+      matrix: null,
+      fullRange: null,
+    });
+    const stored = JSON.parse(JSON.stringify(frameRecord(1.25, grid, 0, 0.012345, 1, 0)));
+    const back = frameGrid(stored, new Float64Array(80));
+    expect(Array.from(back)).toEqual(Array.from(grid));
+    expect(Array.from(new Float32Array(back))).toEqual(Array.from(new Float32Array(grid)));
+  });
+});
 
 describe("parseRecording", () => {
   it("app recordings keep events in delivery order with before_frame", () => {

@@ -38,6 +38,8 @@ interface Synth {
   fingerFrom: number;
   /** No pulse, only noise (a red object on the camera). */
   flat?: boolean;
+  /** Finger lifted over [from, to) seconds. */
+  gap?: [number, number];
   seed?: number;
 }
 
@@ -48,7 +50,7 @@ function* synthFrames(s: Synth) {
   for (let i = 0; i < s.seconds * FPS; i++) {
     const t = i / FPS;
     const grid = new Float64Array(GRID_LEN);
-    const finger = t >= s.fingerFrom;
+    const finger = t >= s.fingerFrom && !(s.gap && t >= s.gap[0] && t < s.gap[1]);
     const pulse = s.flat ? 0 : pulseShape(((t * s.bpm) / 60) % 1);
     for (let c = 0; c < CELLS; c++) {
       const shade = 1 - 0.04 * (c % 4);
@@ -108,8 +110,8 @@ describe("SessionRunner with the core", () => {
   });
 
   it("measures the synthetic finger: a result near the true rate", () => {
-    expect(good.result.status).toBe("completed");
-    expect(Math.abs((good.result.pulse_bpm ?? 0) - 72)).toBeLessThanOrEqual(2);
+    expect(good.result?.status).toBe("completed");
+    expect(Math.abs((good.result?.pulse_bpm ?? 0) - 72)).toBeLessThanOrEqual(2);
     expect(good.runner.updates.some((x) => x.live_bpm > 0)).toBe(true);
   });
 
@@ -168,6 +170,18 @@ describe("SessionRunner with the core", () => {
     core.free();
   });
 
+  it("finger lifted while settling: the pending lock answer is dropped and re-armed by the next SETTLE", () => {
+    const u = good.runner.updates;
+    const settleT = u[u.findIndex((x) => x.command === "SETTLE_EXPOSURE")].t_s - u[0].t_s;
+    const s = run({ seconds: 8, bpm: 72, fingerFrom: 1, gap: [settleT + 0.05, settleT + 1.5] });
+    const settles = s.runner.updates.filter((x) => x.command === "SETTLE_EXPOSURE");
+    const locks = s.runner.events.filter((e) => e.type === "EXPOSURE_LOCKED");
+    expect(settles).toHaveLength(2);
+    expect(locks).toHaveLength(1);
+    expect(locks[0].t_s - settles[1].t_s).toBeGreaterThanOrEqual(SETTLE_RESPONSE_S);
+    expect(s.runner.updates[locks[0].before_frame - 1].state).toBe("SETTLING");
+  });
+
   it("an event before the first frame waits for it and carries its time", () => {
     const s = run({ seconds: 3, bpm: 72, fingerFrom: 0 }, (r) => r.event("TORCH_UNAVAILABLE"));
     expect(s.runner.events[0]).toEqual({
@@ -176,13 +190,13 @@ describe("SessionRunner with the core", () => {
       type: "TORCH_UNAVAILABLE",
       value: 0,
     });
-    expect(s.result.failure_reason).toBe("torch_unavailable");
+    expect(s.result?.failure_reason).toBe("torch_unavailable");
     expect(s.runner.frames).toHaveLength(1);
   });
 
   it("no pulse on a red object: no live number and no result (R9)", () => {
     const s = run({ seconds: 50, bpm: 72, fingerFrom: 1, flat: true, seed: 3 });
     expect(s.runner.updates.every((x) => x.live_bpm === 0)).toBe(true);
-    expect(s.result.status).toBe("failed");
+    expect(s.result?.status).toBe("failed");
   });
 });

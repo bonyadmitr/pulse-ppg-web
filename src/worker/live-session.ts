@@ -118,7 +118,12 @@ export class LiveSession {
   /** Ends the session (idempotent) and posts the result with the recording. */
   finish(source: Recording["source"], meta: Record<string, unknown>): void {
     if (this.end) return;
-    this.end = this.runner.finish();
+    try {
+      this.end = this.runner.finish();
+    } catch (e) {
+      this.note("error", `core finalize: ${(e as Error).message}`);
+      this.end = { result: null, resultUnrounded: null };
+    }
     const r = this.runner;
     const recording: Recording = {
       format: RECORDING_FORMAT,

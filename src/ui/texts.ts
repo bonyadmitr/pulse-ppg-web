@@ -59,7 +59,10 @@ export interface ResultView {
   notes: string[];
 }
 
-export function resultView(r: SessionResult): ResultView {
+export const CORE_ERROR_TEXT = "Ошибка ядра — замер не завершён. Сохраните запись: по ней разберут, что случилось.";
+
+export function resultView(r: SessionResult | null): ResultView {
+  if (!r) return { headline: "—", quality: "", notes: [CORE_ERROR_TEXT] };
   if (r.status === "completed" && r.pulse_bpm !== null) {
     const notes: string[] = [];
     if (r.rhythm_note === "irregular_intervals") notes.push(IRREGULAR_TEXT);
