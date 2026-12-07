@@ -213,10 +213,11 @@ a:focus-visible {
 
 /* ----- the dial ----- */
 
-/* one size on every screen: the start button, the camera and the ring stay in place */
+/* one size on every screen: the start button, the camera and the ring stay in place; svh, not dvh: Safari's toolbar
+   hiding on scroll must not resize it */
 .dial {
   position: relative;
-  width: min(100%, 36dvh, 300px);
+  width: min(100%, 36svh, 300px);
   aspect-ratio: 1;
   margin: 0 auto;
 }
