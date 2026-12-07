@@ -11,6 +11,9 @@
   #live { font: 600 20px/1.5 ui-monospace, monospace; white-space: pre; }
   .hint { color: #555; }
   .bad { color: #b00; }
+  #view { display: flex; gap: 12px; align-items: flex-start; }
+  #preview { width: 120px; height: 160px; background: #000; object-fit: cover; }
+  #grid { display: grid; grid-template-columns: repeat(4, 30px); grid-template-rows: repeat(4, 30px); gap: 2px; }
 </style>
 </head>
 <body>
@@ -22,8 +25,12 @@
 <p>3. Камера: <select id="cam" disabled></select></p>
 <p>4. <button id="run" disabled>Запись 30 с</button></p>
 <p class="hint">5. Сразу после нажатия положите подушечку пальца на объектив и вспышку одновременно, слегка, не давя.
+Объектив — тот, на котором картинка слева темнеет, когда к нему подносишь палец.
 Держите неподвижно, рука на столе. Цифры ниже без «←» — палец лежит хорошо.</p>
 <div id="status"></div>
+<div id="view"><video id="preview" muted playsinline></video><div id="grid"></div></div>
+<p class="hint">Слева — что видит камера, справа — сетка 4×4, по которой считает ядро (в ориентации датчика).
+Палец лежит правильно, когда все 16 квадратов ровно красные.</p>
 <div id="live"></div>
 <p><button id="save" disabled>Сохранить запись</button></p>
 <script src="record.js"></script>

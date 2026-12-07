@@ -57,7 +57,16 @@ async function allow() {
   }
 }
 
+function drawGrid(cells) {
+  const grid = $("grid");
+  if (grid.children.length !== 16) for (let i = 0; i < 16; i++) grid.appendChild(document.createElement("div"));
+  cells.forEach(([r, g, b], i) => {
+    grid.children[i].style.background = `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
+  });
+}
+
 function showLive(s) {
+  drawGrid(s.cells);
   const bad = (ok) => (ok ? "" : "  ←");
   $("live").textContent =
     `${s.elapsed.toFixed(1)} / 30 с   ${s.fps.toFixed(0)} к/с\n` +
@@ -85,6 +94,10 @@ async function run() {
       video: { deviceId: { exact: $("cam").value }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
     });
     const track = stream.getVideoTracks()[0];
+    const preview = track.clone();
+    const video = $("preview");
+    video.srcObject = new MediaStream([preview]);
+    video.play().catch((e) => errors.push(`preview: ${e}`));
     worker = new Worker("record-worker.js");
     const done = new Promise((resolve) => {
       worker.onmessage = ({ data }) => {
@@ -102,6 +115,8 @@ async function run() {
     document.removeEventListener("visibilitychange", onHide);
     worker.terminate();
     worker = null;
+    preview.stop();
+    video.srcObject = null;
     recording = {
       format: "pulse-ppg-recording",
       version: 1,

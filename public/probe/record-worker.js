@@ -76,7 +76,7 @@ function liveStats(f, fps, elapsed) {
   const rs = f.cell_rgb.map((c) => c[0]);
   const sd = Math.sqrt(rs.reduce((s, v) => s + (v - m[0]) ** 2, 0) / 16);
   return {
-    type: "live", elapsed, fps,
+    type: "live", elapsed, fps, cells: f.cell_rgb,
     r: m[0], g: m[1], b: m[2],
     rg: m[0] / Math.max(m[1], 1 / 255), rb: m[0] / Math.max(m[2], 1 / 255),
     clip: f.cell_clip.reduce((s, c) => s + c[0], 0) / 16,
@@ -146,7 +146,7 @@ async function record(track, seconds) {
       lens_id: 0,
     });
     const elapsed = t - t0;
-    if (elapsed - lastLive >= 0.5) {
+    if (elapsed - lastLive >= 0.2) {
       lastLive = elapsed;
       self.postMessage(liveStats(f, out.frames.length / Math.max(elapsed, 1e-3), elapsed));
     }
