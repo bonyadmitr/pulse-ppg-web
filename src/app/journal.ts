@@ -19,7 +19,7 @@ export class Journal {
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
-    private readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null = safeStorage(),
+    private readonly storage: Pick<Storage, "getItem" | "setItem"> | null = safeStorage(),
     private readonly now: () => Date = () => new Date(),
   ) {
     try {
@@ -49,15 +49,6 @@ export class Journal {
 
   all(): JournalLine[] {
     return [...this.lines];
-  }
-
-  clear(): void {
-    this.lines = [];
-    try {
-      this.storage?.removeItem(KEY);
-    } catch {
-      // nothing to remove
-    }
   }
 }
 

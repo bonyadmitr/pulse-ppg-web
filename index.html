@@ -50,9 +50,9 @@
       <button id="stop" type="button" class="link">Отмена</button>
       <span class="title">Замер</span>
     </header>
-    <div id="progress" class="dial" role="progressbar" aria-label="Чистый сигнал" aria-valuemin="0" aria-valuemax="18" aria-valuenow="0">
+    <div class="dial">
       <div class="lens-view"><video id="live-video" muted playsinline></video></div>
-      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+      <svg id="progress" class="ring" viewBox="0 0 200 200" role="progressbar" aria-label="Чистый сигнал" aria-valuemin="0" aria-valuemax="18" aria-valuenow="0">
         <circle class="track" cx="100" cy="100" r="94"/>
         <circle id="ring-arc" class="arc" cx="100" cy="100" r="94" pathLength="100"/>
       </svg>

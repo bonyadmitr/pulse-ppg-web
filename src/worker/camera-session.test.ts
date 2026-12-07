@@ -265,6 +265,21 @@ describe("one measurement per camera (D29, D30)", () => {
     expect(s.lastTorch()).toBe(false);
   });
 
+  it("camera-level lines reach the page once, though every attempt's journal starts with them", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 60, reason: null, reset: true }] });
+    await s.advance(2.5);
+    expect(s.sessions()).toBe(2);
+    const toPage = s.of("log").filter((m) => m.entry.text.startsWith("camera:"));
+    expect(toPage).toHaveLength(1);
+    const inRecording = (s.recording(0).platform_log as { text: string }[]).filter((e) => e.text.startsWith("camera:"));
+    expect(inRecording).toHaveLength(1);
+    s.control()?.stop("user");
+    await s.advance(1);
+    await s.running;
+    const second = (s.recording(1).platform_log as { text: string }[]).filter((e) => e.text.startsWith("camera:"));
+    expect(second).toHaveLength(1);
+  });
+
   it("a slow torch-on is no watchdog: the frame loop waits for the constraint, the session runs", async () => {
     const s = start(Number.POSITIVE_INFINITY, { torchDelayMs: 1500 });
     await s.advance(6);

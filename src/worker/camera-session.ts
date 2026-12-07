@@ -219,7 +219,7 @@ export async function runCamera(
     };
     host.setControl(control, session);
     host.post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
-    for (const n of cameraNotes) session.note(n.kind, n.text, null);
+    for (const n of cameraNotes) session.note(n.kind, n.text, null, false); // the page has them already
     session.note("platform", `attempt start; torch ${torchResult}, on: ${torchOn(track)}`, null);
     if (torchResult !== "ok") session.runner.event("TORCH_UNAVAILABLE");
   };

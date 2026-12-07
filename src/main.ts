@@ -9,7 +9,7 @@ import { cameraSupported, describeError, listCameras, openCamera, preferredCamer
 import { Journal } from "./app/journal";
 import { outcomeOf } from "./app/outcome";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
-import { saveJson } from "./app/save";
+import { saveBlob } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
@@ -102,6 +102,8 @@ let cameraLabels: string[] = [];
 const pendingNotes: { t: string; text: string }[] = [];
 /** The chosen camera was not available: said in the hint line whenever the core has no hint. */
 let cameraWarning = "";
+/** The worker announced a reset: its next `started` continues the measurement on screen. */
+let continuing = false;
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
 
@@ -138,6 +140,15 @@ function updateButtons(): void {
 
 function showCameraLine(): void {
   ui.cameraLine.textContent = prefs ? `Камера: ${prefs.cameraLabel ?? "задняя"}.` : "";
+}
+
+/** A new attempt after a reset: the ring and the wave start over, the state line and the screen reader stay quiet. */
+function quietRestart(): void {
+  showBpm(0);
+  ui.heart.classList.remove("on");
+  showProgress(0, 18);
+  wave.clear();
+  lastState = null;
 }
 
 function resetStage(): void {
@@ -331,7 +342,9 @@ async function startCamera(): Promise<void> {
   cameraSent = false;
   cancelled = false;
   restarting = false;
+  continuing = false;
   cameraWarning = "";
+  resetReport();
   pendingNotes.length = 0;
   pageNote("tap: measure");
   resetStage();
@@ -436,6 +449,7 @@ function onDone(result: SessionResult | null, recording: Recording): void {
   if (recording.source === "app") recording.errors_page = pageErrors.splice(0);
   const o = outcomeOf(recording, { restart: restarting, cancelled });
   journal.add("session", summary(result, recording, restarting));
+  journal.flush();
   const wasRestart = restarting;
   restarting = false;
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
@@ -447,36 +461,61 @@ function onDone(result: SessionResult | null, recording: Recording): void {
   if (o.store) store(recording, id);
 }
 
-/** One file to send (D31): the general journal and every stored recording. */
-async function exportAll(): Promise<void> {
+/** The report file, prepared by the first tap and sent by the second (D31): Safari shares a file only within a fresh
+ *  tap, and collecting ten recordings takes too long for one. Built one recording at a time. */
+let report: { name: string; blob: Blob } | null = null;
+
+function resetReport(): void {
+  report = null;
+  ui.exportButton.textContent = "Отправить журнал и замеры";
+}
+
+async function prepareReport(): Promise<void> {
   ui.exportButton.disabled = true;
   ui.exportStatus.textContent = "Собираю файл…";
   try {
-    const metas = await listSessions().catch(() => []);
-    const recordings = [];
-    for (const m of metas) {
-      const rec = await getRecording(m.id).catch(() => null);
-      if (rec) recordings.push(rec);
-    }
-    pageNote(`export: journal ${journal.all().length} lines, ${recordings.length} recordings`);
-    const created = new Date().toISOString();
-    const how = await saveJson(`ppg-journal-${created.replace(/[:.]/g, "-")}.json`, {
-      format: "pulse-ppg-bundle",
-      version: 1,
-      created,
-      core: coreVersion,
-      user_agent: navigator.userAgent,
-      screen: screenId,
-      journal: journal.all(),
-      recordings,
+    const metas = await listSessions().catch((e) => {
+      pageNote(`report: list failed: ${(e as Error).message}`, "error");
+      return [];
     });
-    ui.exportStatus.textContent = how === "cancelled" ? "" : "Файл передан.";
+    const created = new Date().toISOString();
+    const head = { format: "pulse-ppg-bundle", version: 1, created, core: coreVersion, screen: screenId };
+    pageNote(`report: journal ${journal.all().length} lines, ${metas.length} recordings`);
+    const parts: string[] = [
+      `${JSON.stringify(head).slice(0, -1)},"journal":${JSON.stringify(journal.all())},"recordings":[`,
+    ];
+    let n = 0;
+    for (const m of metas) {
+      const rec = await getRecording(m.id).catch((e) => {
+        pageNote(`report: recording ${m.id} unreadable: ${(e as Error).message}`, "error");
+        return null;
+      });
+      if (rec) parts.push(`${n++ > 0 ? "," : ""}${JSON.stringify(rec)}`);
+    }
+    parts.push("]}");
+    const blob = new Blob(parts, { type: "application/json" });
+    report = { name: `ppg-journal-${created.replace(/[:.]/g, "-")}.json`, blob };
+    const mb = (blob.size / 1e6).toFixed(1).replace(".", ",");
+    ui.exportButton.textContent = `Отправить файл (${mb} МБ)`;
+    ui.exportStatus.textContent = "Файл готов.";
   } catch (e) {
-    ui.exportStatus.textContent = `Не получилось: ${(e as Error).message}`;
-    pageNote(`export failed: ${(e as Error).message}`, "error");
+    resetReport();
+    ui.exportStatus.textContent = `Не получилось собрать файл: ${(e as Error).message}`;
+    pageNote(`report failed: ${(e as Error).message}`, "error");
   } finally {
-    ui.exportButton.disabled = false;
+    ui.exportButton.disabled = cameraOn;
   }
+}
+
+async function sendReport(): Promise<void> {
+  if (!report) return;
+  const { name, blob } = report;
+  resetReport();
+  const how = await saveBlob(name, blob);
+  pageNote(`report ${how}: ${blob.size} bytes`);
+  journal.flush();
+  ui.exportStatus.textContent =
+    how === "shared" ? "Файл передан." : how === "downloaded" ? "Файл сохранён в «Загрузки»." : "";
 }
 
 // ----- stored sessions -----
@@ -525,20 +564,27 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     case "ready":
       coreReady = true;
       coreVersion = m.version;
-      journal.add("page", `page loaded; core ${m.version}; ${screenId}; ${navigator.userAgent}`);
+      journal.add("page", `core ready: ${m.version}`);
       updateButtons();
       break;
     case "fatal":
       ui.fatal.hidden = false;
       ui.fatal.textContent = `Ядро не загрузилось: ${m.message}`;
+      journal.add("error", `core did not load: ${m.message}`);
       break;
     case "started":
-      // a new attempt after a reset carries on the same screen: the dial and the wave restart quietly
-      resetStage();
-      announce("Замер начался");
+      if (continuing) {
+        // a new attempt after a reset carries on the same screen: the dial and the wave restart quietly
+        continuing = false;
+        quietRestart();
+      } else {
+        resetStage();
+        announce("Замер начался");
+      }
       break;
     case "restart":
       restarting = true;
+      continuing = true;
       break;
     case "camera-end":
       cameraOn = false;
@@ -556,11 +602,14 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       wave.push(m.waves);
       showUpdate(m.update, m.beats);
       break;
-    case "log":
-      if (m.entry.kind !== "hint" && m.entry.kind !== "state" && !m.entry.text.startsWith("stats:")) {
+    case "log": {
+      // page notes are journaled where they are made; hints, states and stats stay in the recordings
+      const k = m.entry.kind;
+      if (k !== "page" && k !== "hint" && k !== "state" && !m.entry.text.startsWith("stats:")) {
         journal.add(m.entry.kind, m.entry.text);
       }
       break;
+    }
     case "done":
       onDone(m.result, m.recording);
       break;
@@ -607,7 +656,9 @@ ui.stop.onclick = () => {
   send({ type: "stop", reason: "user" });
   if (!cameraSent) goHome();
 };
-ui.exportButton.onclick = () => void exportAll();
+ui.exportButton.onclick = () => void (report ? sendReport() : prepareReport());
+window.addEventListener("pagehide", () => journal.flush());
+journal.add("page", `page opened; ${screenId}; ${navigator.userAgent}`);
 
 showCameraLine();
 resetStage();

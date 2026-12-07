@@ -36,11 +36,12 @@ export class LiveSession {
     return t === null || this.firstT === null ? null : r2(t - this.firstT);
   }
 
-  note(kind: LogKind, text: string, t: number | null = this.runner.lastFrameT): void {
+  /** Into the recording's journal; `echo` also posts it to the page (false for lines the page already has). */
+  note(kind: LogKind, text: string, t: number | null = this.runner.lastFrameT, echo = true): void {
     const entry = { t: this.elapsed(t), kind, text };
     this.log.push(entry);
     if (kind === "error") this.errors.push(text);
-    this.post({ type: "log", entry });
+    if (echo) this.post({ type: "log", entry });
   }
 
   /** Called by the runner for every event it delivers. */
@@ -77,7 +78,7 @@ export class LiveSession {
 
   private flushTick(t: number, u: CoreUpdate): void {
     this.lastTick = t;
-    this.post({ type: "tick", elapsed: this.elapsed(t) ?? 0, waves: this.waves, beats: this.beats, update: u });
+    this.post({ type: "tick", waves: this.waves, beats: this.beats, update: u });
     this.waves = [];
     this.beats = 0;
   }

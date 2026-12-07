@@ -391,6 +391,7 @@ a:focus-visible {
 
 .result-main {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: baseline;
   justify-content: center;
@@ -417,7 +418,7 @@ a:focus-visible {
   animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.result.reveal .result-main::before {
+.result:not(.failed).reveal .result-main::before {
   content: "";
   position: absolute;
   inset: -30% 10%;
@@ -569,7 +570,7 @@ a:focus-visible {
     transition: none;
   }
   .result.reveal *,
-  .result.reveal .result-main::before {
+  .result:not(.failed).reveal .result-main::before {
     animation: none !important;
   }
   .heart.beat {

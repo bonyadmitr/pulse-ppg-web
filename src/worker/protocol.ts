@@ -23,7 +23,7 @@ export type FromWorker =
   | { type: "ready"; version: string }
   | { type: "fatal"; message: string }
   | { type: "started"; source: "camera"; name: string }
-  | { type: "tick"; elapsed: number; waves: number[]; beats: number; update: CoreUpdate }
+  | { type: "tick"; waves: number[]; beats: number; update: CoreUpdate }
   | { type: "log"; entry: LogEntry }
   | { type: "done"; result: SessionResult | null; recording: Recording }
   /** The running measurement was reset (finger gone > 2 s); its `done` follows, then a new session starts. */
