@@ -15,6 +15,7 @@ import { getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
 import { byId, h } from "./ui/dom";
+import { RING_START, stepRing } from "./ui/ring";
 import {
   DOCTOR_TEXT,
   FAILURE_SHORT,
@@ -91,6 +92,9 @@ let setupStream: MediaStream | null = null;
 let previewTrack: MediaStreamTrack | null = null;
 let wakeLock: WakeLockSentinel | null = null;
 let lastState: string | null = null;
+/** The measurement ring (D33) and when the finger was found (ms, `performance.now`), null while there is no finger. */
+let ring = RING_START;
+let fingerAt: number | null = null;
 /** Core version (for the journal and the report file). */
 let coreVersion = "";
 /** The camera is opening or running in the worker. */
@@ -149,7 +153,7 @@ function showCameraLine(): void {
 function quietRestart(): void {
   showBpm(0);
   ui.heart.classList.remove("on");
-  showProgress(0, 18);
+  resetRing();
   wave.clear();
   lastState = null;
 }
@@ -161,17 +165,35 @@ function resetStage(): void {
   showBpm(0);
   ui.hint.textContent = "";
   ui.heart.classList.remove("on");
-  showProgress(0, 18);
+  resetRing();
   wave.clear();
   lastState = null;
 }
 
-function showProgress(clean: number, target: number): void {
-  const share = Math.max(0, Math.min(1, clean / target));
+function resetRing(): void {
+  ring = RING_START;
+  fingerAt = null;
+  showProgress(0);
+}
+
+function showProgress(share: number): void {
   ui.arc.style.strokeDashoffset = String(100 - share * 100);
   ui.arc.style.opacity = share > 0 ? "1" : "0";
-  ui.progress.setAttribute("aria-valuenow", clean.toFixed(1));
-  ui.progress.setAttribute("aria-valuemax", String(target));
+  ui.progress.setAttribute("aria-valuenow", String(Math.round(share * 100)));
+}
+
+/** D33: the ring starts with the measurement (the finger found and the exposure locked) and moves on smoothly
+ *  (`stepRing`); before it, it is empty. */
+function advanceRing(u: CoreUpdate): void {
+  if (u.state === "PREPARING" || u.state === "WAITING_FINGER" || u.state === "SETTLING") {
+    if (fingerAt !== null) resetRing();
+    return;
+  }
+  const now = performance.now();
+  fingerAt ??= now;
+  const real = Number.isFinite(u.cleanS) ? u.cleanS / u.targetS : 0;
+  ring = stepRing(ring, (now - fingerAt) / 1000, real);
+  showProgress(ring.shown);
 }
 
 /** The number only once the core has a live pulse; before that the dial shows its label alone. */
@@ -223,7 +245,7 @@ function showUpdate(u: CoreUpdate, beats: number): void {
   showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
   ui.hint.textContent = HINT_TEXT[u.hint] || cameraWarning;
-  if (Number.isFinite(u.cleanS)) showProgress(u.cleanS, u.targetS);
+  advanceRing(u);
   if (beats > 0) {
     ui.heart.classList.add("beat");
     setTimeout(() => ui.heart.classList.remove("beat"), 140);

@@ -242,7 +242,7 @@ a:focus-visible {
   stroke-dasharray: 100;
   stroke-dashoffset: 100;
   transition:
-    stroke-dashoffset 0.4s ease,
+    stroke-dashoffset 0.2s linear,
     opacity 0.2s ease;
 }
 
