@@ -91,13 +91,14 @@ function fakeReader(fps: number, seconds: number, scene: () => Rgb) {
 function fakeTrack() {
   const settings = { torch: false, whiteBalanceMode: "continuous" };
   const applied: Record<string, unknown>[] = [];
-  const state = { torchWorks: true };
+  const state = { torchWorks: true, delayMs: 0 };
   const stop = vi.fn();
   const track = {
     getCapabilities: () => ({ torch: true, whiteBalanceMode: ["manual", "continuous"] }),
     getSettings: () => ({ ...settings }),
     applyConstraints: async (c: { advanced: Record<string, unknown>[] }) => {
       const a = c.advanced[0];
+      if (state.delayMs > 0) await new Promise((r) => setTimeout(r, state.delayMs));
       applied.push(a);
       if ("torch" in a) settings.torch = a.torch === true && state.torchWorks;
       if ("whiteBalanceMode" in a) settings.whiteBalanceMode = String(a.whiteBalanceMode);
@@ -221,7 +222,7 @@ describe("camera safety (A6)", () => {
     expect(s.trackStop).toHaveBeenCalled();
   });
 
-  it("a stop before the first frame ends the camera at once without a session", async () => {
+  it("a stop before the first frame ends the camera at once without a session, and nothing ticks after", async () => {
     const s = start(Number.POSITIVE_INFINITY);
     s.control()?.stop("hidden");
     await s.advance(1);
@@ -229,6 +230,9 @@ describe("camera safety (A6)", () => {
     expect(s.of("done")).toHaveLength(0);
     expect(s.of("camera-end")).toHaveLength(1);
     expect(s.trackStop).toHaveBeenCalled();
+    const posted = s.of("log").length;
+    await s.advance(10);
+    expect(s.of("log")).toHaveLength(posted);
   });
 });
 
@@ -300,6 +304,30 @@ describe("measurements without taps (D23)", () => {
     await s.advance(0.2);
     expect(s.sessions()).toBe(2);
     expect(s.settings.torch).toBe(true);
+    s.control()?.stop("user");
+    await s.advance(1);
+    await s.running;
+  });
+
+  it("a double tap starts one session; when it ends without a finger the camera stays dark", async () => {
+    const s = start(Number.POSITIVE_INFINITY, {
+      plan: [
+        { frames: 30, reason: "no_finger" },
+        { frames: 30, reason: "no_finger" },
+      ],
+    });
+    s.scene.rgb = DARK;
+    await s.advance(3);
+    s.state.delayMs = 300; // the torch constraint takes a while: a second tap lands while it is pending
+    s.control()?.startNow();
+    await s.advance(0.15);
+    s.control()?.startNow();
+    await s.advance(2);
+    expect(s.sessions()).toBe(2);
+    expect(s.of("done")).toHaveLength(2);
+    await s.advance(5);
+    expect(s.sessions()).toBe(2);
+    expect(s.settings.torch).toBe(false);
     s.control()?.stop("user");
     await s.advance(1);
     await s.running;

@@ -140,6 +140,10 @@ export async function runCamera(
   let cur: Current | null = null;
   let watch: Watch | null = null;
   let wantSession = true;
+  /** A session is being set up (torch constraint pending): taps meanwhile change nothing. */
+  let starting = false;
+  /** Camera-level notes (frame format...) that every session's recording gets at its start. */
+  const cameraNotes: string[] = [];
   let ended = false;
   let torchKept = false;
   let torchResult = hasTorch ? "not set" : "absent";
@@ -149,7 +153,8 @@ export async function runCamera(
   let reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  const note = (text: string) => {
+  const note = (text: string, camera = false) => {
+    if (camera) cameraNotes.push(text);
     if (cur) cur.session.note("platform", text);
     else host.post({ type: "log", entry: { t: null, kind: "platform", text } });
   };
@@ -218,9 +223,14 @@ export async function runCamera(
   };
 
   const beginSession = async (): Promise<void> => {
-    wantSession = false;
+    starting = true;
     watch = null;
-    if (hasTorch) await setTorch(true, "session");
+    try {
+      if (hasTorch) await setTorch(true, "session");
+    } finally {
+      starting = false;
+      wantSession = false;
+    }
     if (ended) return;
     const { core, session } = host.newSession({ ...config, wb_locked: wb === "ok" });
     const info: Record<string, unknown> = {
@@ -229,6 +239,7 @@ export async function runCamera(
       capabilities: caps,
       wb_manual: wb,
       torch: torchResult,
+      settings: track.getSettings(),
     };
     cur = {
       core,
@@ -241,6 +252,7 @@ export async function runCamera(
     };
     host.setControl(control, session);
     host.post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
+    for (const text of cameraNotes) session.note("platform", text, null);
     session.note("platform", `white balance manual: ${wb}; torch: ${torchResult}`, null);
     if (torchResult !== "ok") session.runner.event("TORCH_UNAVAILABLE");
   };
@@ -296,11 +308,12 @@ export async function runCamera(
   const control: CameraControl = {
     stop: (reason) => void shutdown(reason === "hidden" ? "page hidden" : "stopped by user"),
     startNow: () => {
-      if (!cur) wantSession = true;
+      if (!cur && !starting) wantSession = true;
     },
   };
   host.setControl(control, null);
   if (earlyStop) control.stop(earlyStop);
+  if (ended) return;
 
   timer = setInterval(() => {
     const now = performance.now();
@@ -343,9 +356,8 @@ export async function runCamera(
               ...d,
               conversion: { matrix: conv.matrix, full_range: conv.fullRange, assumed: conv.assumed },
             },
-            settings: track.getSettings(),
           };
-          note(`frame ${d.format} ${d.width}x${d.height} ${d.matrix ?? "?"} full=${d.fullRange}`);
+          note(`frame ${d.format} ${d.width}x${d.height} ${d.matrix ?? "?"} full=${d.fullRange}`, true);
         }
         const size = frame.allocationSize();
         if (buf.length < size) buf = new Uint8Array(size);

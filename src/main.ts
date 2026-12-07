@@ -153,6 +153,10 @@ function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
     if (lastState === "MEASURING" && u.state === "WAITING_FINGER") resetNotice = true;
     else if (u.state !== "WAITING_FINGER") resetNotice = false;
     lastState = u.state;
+    if ((u.state === "SETTLING" || u.state === "MEASURING") && !ui.result.hidden) {
+      ui.result.hidden = true;
+      setPhase(phase);
+    }
     const text = resetNotice ? RESET_TEXT : STATE_TEXT[u.state];
     ui.state.textContent = text;
     announce(text);
@@ -274,7 +278,7 @@ function closeSetup(): void {
   ui.setup.hidden = true;
   ui.measure.hidden = false;
   showCameraLine();
-  setPhase(phase === "loading" ? "loading" : "idle");
+  if (phase === "loading" || phase === "idle") setPhase(phase);
   autoStart();
 }
 
@@ -289,7 +293,8 @@ function onStart(): void {
 
 /** D23: the camera opens by itself once set up, the core is loaded and the page is visible. */
 function autoStart(): void {
-  if (phase === "idle" && prefs && coreReady && !userStopped && !document.hidden && cameraSupported()) {
+  const ready = phase === "idle" && prefs && coreReady && ui.setup.hidden;
+  if (ready && !userStopped && !document.hidden && cameraSupported()) {
     void startCamera();
   }
 }
@@ -386,7 +391,7 @@ async function startCamera(): Promise<void> {
 }
 
 async function startReplay(name: string, text: string): Promise<void> {
-  if (phase !== "idle") return;
+  if (phase !== "idle" || cameraOn) return;
   stopSetupPreview();
   ui.setup.hidden = true;
   ui.measure.hidden = false;
@@ -399,13 +404,20 @@ async function startReplay(name: string, text: string): Promise<void> {
   ui.measure.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
+/** The finger never reached the measurement: no_finger after 20 s, or stopped / hidden while waiting for it. */
+function emptySession(result: SessionResult | null, recording: Recording): boolean {
+  const reason = result?.failure_reason;
+  if (recording.source !== "app" || (reason !== "no_finger" && reason !== "interrupted")) return false;
+  return !recording.updates.some((u) => u.state === "SETTLING" || u.state === "MEASURING");
+}
+
 async function onDone(result: SessionResult | null, recording: Recording): Promise<void> {
-  recording.errors_page = pageErrors.splice(0);
-  if (recording.source === "app" && result?.failure_reason === "no_finger") {
-    // Nobody came within 20 s: the camera keeps watching (D23); nothing to show or keep.
-    setPhase("watching");
+  if (emptySession(result, recording)) {
+    // Nothing to show or keep (D23); the camera keeps watching or has ended (its own message follows).
+    if (cameraOn) setPhase("watching");
     return;
   }
+  recording.errors_page = pageErrors.splice(0);
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
   current = { id, recording };
   ui.result.hidden = false;
@@ -421,7 +433,8 @@ async function onDone(result: SessionResult | null, recording: Recording): Promi
   await renderSessions();
 }
 
-async function onSave(): Promise<void> {
+/** The watch readings go into the stored recording as they are typed: the next measurement may hide the card. */
+function storeReference(): void {
   if (!current) return;
   const num = (el: HTMLInputElement) => (Number.isFinite(el.valueAsNumber) ? el.valueAsNumber : null);
   current.recording.reference = {
@@ -431,6 +444,11 @@ async function onSave(): Promise<void> {
     condition: ui.refCond.value,
   };
   if (current.recording.source === "app") putSession(current.id, current.recording).catch(() => {});
+}
+
+async function onSave(): Promise<void> {
+  if (!current) return;
+  storeReference();
   const how = await saveRecording(current.recording);
   ui.saveStatus.textContent = how === "cancelled" ? "" : "Файл записи передан.";
 }
@@ -488,8 +506,8 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "started":
       if (m.source === "camera") {
+        // The last result stays on screen until the finger is on the camera again (showUpdate).
         resetStage();
-        ui.result.hidden = true;
         debug.reset();
         setPhase("running");
       }
@@ -507,6 +525,8 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
           ui.state.textContent = STATE_TEXT.IDLE;
           ui.hint.textContent = "";
         }
+        // Hidden and shown again before the camera had ended: reopen now.
+        if (m.reason === "page hidden") autoStart();
       });
       break;
     case "tick":
@@ -571,6 +591,7 @@ ui.stop.onclick = () => {
   send({ type: "stop", reason: "user" });
 };
 ui.save.onclick = () => void onSave();
+for (const el of [ui.refStart, ui.refEnd, ui.refCond]) el.onchange = storeReference;
 ui.again.onclick = () => {
   if (replaying) return;
   ui.result.hidden = true;
