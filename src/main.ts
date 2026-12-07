@@ -648,6 +648,12 @@ async function renderSessions(): Promise<void> {
   updateButtons();
 }
 
+/** For the core's load lines (D43): how long the page is open, whether it is on screen and online. */
+function loadContext(): string {
+  const online = navigator.onLine ? "online" : "offline";
+  return `page open ${Math.round(performance.now())} ms, ${document.visibilityState}, ${online}`;
+}
+
 /** The bottom line (D39): the site's version, so a reload shows whether Pages updated. */
 function showVersion(): void {
   ui.siteVersion.textContent = `Версия ${__SITE_VERSION__}`;
@@ -661,14 +667,14 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     case "ready":
       coreReady = true;
       coreVersion = m.version;
-      journal.add("page", `core ready: ${m.version}`);
+      journal.add("page", `core ready: ${m.version}; try ${m.attempt}, ${m.ms} ms; ${loadContext()}`);
       ui.fatal.hidden = true;
       updateButtons();
       break;
     case "core-retry":
       ui.fatal.hidden = false;
       ui.fatal.textContent = "Загружаю сайт ещё раз… Если долго — проверьте интернет или обновите страницу.";
-      journal.add("error", `${m.message} (try ${m.attempt})`);
+      journal.add("error", `${m.message}; try ${m.attempt}, ${m.ms} ms; ${loadContext()}`);
       break;
     case "started":
       if (continuing) {
@@ -732,10 +738,16 @@ worker.onerror = (e) => {
 
 // ----- wiring -----
 
+window.addEventListener("online", () => pageNote("network: online"));
+window.addEventListener("offline", () => pageNote("network: offline"));
+
 document.addEventListener("visibilitychange", () => {
   pageNote(`visibility: ${document.visibilityState}`);
   if (document.hidden) journal.flush();
-  else if (!coreReady) send({ type: "load-core" }); // D43: a load cut off in the background is retried at once
+  else if (!coreReady) {
+    pageNote("core load asked again: page visible"); // D43: a load cut off in the background is retried at once
+    send({ type: "load-core" });
+  }
   if (document.hidden && cameraOn) {
     cancelled = true;
     send({ type: "stop", reason: "hidden" });

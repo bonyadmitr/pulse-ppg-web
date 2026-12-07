@@ -89,13 +89,15 @@ async function loadCore(): Promise<void> {
   if (coreLoaded || coreLoading) return;
   coreLoading = true;
   coreAttempt += 1;
+  const t0 = performance.now();
+  const ms = () => Math.round(performance.now() - t0);
   try {
     await initCore({ module_or_path: wasmUrl });
     coreLoaded = true;
     version = core_version();
-    post({ type: "ready", version });
+    post({ type: "ready", version, attempt: coreAttempt, ms: ms() });
   } catch (e) {
-    post({ type: "core-retry", message: `core did not load: ${(e as Error).message}`, attempt: coreAttempt });
+    post({ type: "core-retry", message: `core did not load: ${(e as Error).message}`, attempt: coreAttempt, ms: ms() });
     setTimeout(() => void loadCore(), Math.min(8000, 1000 * 2 ** (coreAttempt - 1)));
   } finally {
     coreLoading = false;

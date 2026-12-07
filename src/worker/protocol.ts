@@ -21,8 +21,8 @@ export interface LogEntry {
 }
 
 export type FromWorker =
-  | { type: "ready"; version: string }
-  | { type: "core-retry"; message: string; attempt: number }
+  | { type: "ready"; version: string; attempt: number; ms: number }
+  | { type: "core-retry"; message: string; attempt: number; ms: number }
   | { type: "started"; source: "camera"; name: string }
   | { type: "tick"; waves: number[]; beats: number; update: CoreUpdate }
   | { type: "log"; entry: LogEntry }
