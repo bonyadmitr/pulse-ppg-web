@@ -169,6 +169,8 @@ async function run() {
 }
 
 async function save() {
+  const num = (id) => (Number.isFinite($(id).valueAsNumber) ? $(id).valueAsNumber : null);
+  recording.reference = { device: "Apple Watch", start_bpm: num("watch0"), end_bpm: num("watch1"), condition: $("cond").value };
   const name = `rec-${screen.width}x${screen.height}-${recording.created.replace(/[:.]/g, "-")}.json`;
   const blob = new Blob([JSON.stringify(recording)], { type: "application/json" });
   const file = new File([blob], name, { type: "application/json" });

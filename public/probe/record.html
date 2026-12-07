@@ -6,7 +6,7 @@
 <title>PulseCameraPPG — запись 50 с</title>
 <style>
   body { font: 15px/1.4 -apple-system, system-ui, sans-serif; margin: 16px; color: #111; }
-  button, select { font-size: 16px; padding: 10px 14px; margin: 4px 4px 4px 0; }
+  button, select, input { font-size: 16px; padding: 10px 14px; margin: 4px 4px 4px 0; }
   #status { font-weight: 600; margin: 12px 0; }
   #live { font: 600 20px/1.5 ui-monospace, monospace; white-space: pre; }
   .hint { color: #555; }
@@ -31,6 +31,11 @@
 <p class="hint">Слева — что видит камера, справа — сетка 4×4, по которой считает ядро (в ориентации датчика).
 Палец лежит правильно, когда все 16 квадратов ровно красные.</p>
 <div id="live"></div>
+<p class="hint">Apple Watch: откройте на часах «Пульс», рука с часами лежит неподвижно. Впишите число с часов в начале
+записи (когда палец лёг) и в конце.</p>
+<p>Часы, уд/мин: в начале <input id="watch0" type="number" inputmode="numeric" min="30" max="230" style="width:4em">
+в конце <input id="watch1" type="number" inputmode="numeric" min="30" max="230" style="width:4em"></p>
+<p>Условие: <select id="cond"><option>покой</option><option>после нагрузки</option><option>другое</option></select></p>
 <p><button id="save" disabled>Сохранить запись</button></p>
 <script src="record.js"></script>
 </body>
