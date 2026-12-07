@@ -41,5 +41,7 @@ export type FromWorker =
   | { type: "log"; entry: LogEntry }
   | { type: "done"; result: SessionResult | null; recording: Recording }
   | { type: "watch"; mode: WatchMode }
+  /** The running measurement was reset (finger gone > 2 s); its `done` follows, then a new session starts. */
+  | { type: "restart" }
   | { type: "camera-end"; reason: string }
   | { type: "error"; message: string };

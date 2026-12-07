@@ -18,6 +18,7 @@ import {
   DORMANT_TEXT,
   HINT_TEXT,
   RESET_TEXT,
+  RESTARTED_TEXT,
   resultLine,
   resultView,
   STATE_TEXT,
@@ -98,8 +99,10 @@ let startCancelled = false;
 let cameraOn = false;
 /** Stop was pressed: the camera does not reopen by itself until Start. */
 let userStopped = false;
-/** The last measurement went from MEASURING back to WAITING_FINGER (finger gone > 2 s, D22). */
+/** The last measurement was reset (finger gone > 2 s, D22): shown until the new attempt has clean time. */
 let resetNotice = false;
+/** The worker announced a reset: the next `done` is that measurement, the next `started` its new attempt. */
+let restarting = false;
 let cameraLabels: string[] = [];
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
@@ -151,15 +154,18 @@ function showProgress(clean: number, target: number): void {
 function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
   if (u.state !== lastState) {
     if (lastState === "MEASURING" && u.state === "WAITING_FINGER") resetNotice = true;
-    else if (u.state !== "WAITING_FINGER") resetNotice = false;
     lastState = u.state;
     if ((u.state === "SETTLING" || u.state === "MEASURING") && !ui.result.hidden) {
       ui.result.hidden = true;
       setPhase(phase);
     }
-    const text = resetNotice ? RESET_TEXT : STATE_TEXT[u.state];
+    const text = stateText(u.state);
     ui.state.textContent = text;
     announce(text);
+  }
+  if (resetNotice && u.state === "MEASURING" && u.cleanS > 0) {
+    resetNotice = false;
+    ui.state.textContent = STATE_TEXT.MEASURING;
   }
   ui.bpm.textContent = u.liveBpm > 0 ? String(u.liveBpm) : "—";
   ui.heart.classList.toggle("on", u.liveBpm > 0);
@@ -190,6 +196,11 @@ function showResult(r: SessionResult | null): void {
   ui.bpm.textContent = "—";
   ui.heart.classList.remove("on");
   announce(ok ? `Пульс ${v.headline} ударов в минуту. ${v.quality}. ${v.notes.join(" ")}` : v.notes.join(" "));
+}
+
+function stateText(state: CoreUpdate["state"]): string {
+  if (!resetNotice) return STATE_TEXT[state];
+  return state === "SETTLING" || state === "MEASURING" ? RESTARTED_TEXT : RESET_TEXT;
 }
 
 function showWatch(mode: WatchMode, afterResult: boolean): void {
@@ -414,6 +425,16 @@ function emptySession(result: SessionResult | null, recording: Recording): boole
 }
 
 async function onDone(result: SessionResult | null, recording: Recording): Promise<void> {
+  if (restarting) {
+    // A measurement reset by the finger gone > 2 s: kept in the list, not shown as a result; a new attempt follows.
+    restarting = false;
+    recording.errors_page = pageErrors.splice(0);
+    const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
+    putSession(id, recording)
+      .then(renderSessions)
+      .catch(() => {});
+    return;
+  }
   if (emptySession(result, recording)) {
     // Nothing to show or keep (D23); the camera keeps watching or has ended (its own message follows).
     if (cameraOn) setPhase("watching");
@@ -484,7 +505,8 @@ async function renderSessions(): Promise<void> {
         const rec = await getRecording(m.id);
         if (rec) await startReplay(`${m.source} ${m.created}`, JSON.stringify(rec));
       };
-      const label = `${when} · ${m.source === "replay" ? "проигрыш" : "замер"} · ${resultLine(m.result)}`;
+      const outcome = m.restart ? "сброс: палец убран" : resultLine(m.result);
+      const label = `${when} · ${m.source === "replay" ? "проигрыш" : "замер"} · ${outcome}`;
       return h("li", {}, h("span", {}, label), play, save);
     }),
   );
@@ -509,11 +531,19 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     case "started":
       if (m.source === "camera") {
         // The last result stays on screen until the finger is on the camera again (showUpdate).
+        const reset = resetNotice;
         resetStage();
+        resetNotice = reset;
+        if (reset) ui.state.textContent = RESET_TEXT;
         debug.reset();
         setPhase("running");
       }
       announce(m.source === "camera" ? "Замер начался" : `Проигрывание ${m.name}`);
+      break;
+    case "restart":
+      restarting = true;
+      resetNotice = true;
+      ui.state.textContent = RESET_TEXT;
       break;
     case "watch":
       setPhase("watching");

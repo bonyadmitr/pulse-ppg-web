@@ -15,6 +15,8 @@ export interface StoredMeta {
   source: string;
   camera: string;
   result: SessionResult | null;
+  /** The measurement was reset (finger gone > 2 s) and a new attempt followed. */
+  restart?: boolean;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -64,6 +66,7 @@ export async function putSession(id: string, rec: Recording): Promise<void> {
     source: rec.source,
     camera: String(rec.camera_label ?? rec.replay_of ?? ""),
     result: rec.result,
+    restart: rec.restart !== undefined,
   };
   const tx = db.transaction([META, RECORDINGS], "readwrite");
   tx.objectStore(META).put(meta);

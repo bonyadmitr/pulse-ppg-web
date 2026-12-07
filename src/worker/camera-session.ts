@@ -6,6 +6,8 @@
 //              next session, whose core waits for the finger; ARM_MAX_S without that → dormant;
 //   dormant  — after 20 s without a finger: torch off, starts when the lens was seen uncovered and is then covered;
 //              `startNow` (a tap) starts at once from either.
+// A measurement the core resets (finger gone > 2 s: MEASURING → WAITING_FINGER) ends there and a new session starts
+// at once with its own budget: the rest of the old 45 s budget rarely reaches 18 s of clean signal.
 // The watchdog (no frame 1 s), a stop or a torch that cannot work end the camera. The host (worker.ts) gives the
 // core and the frame reader, so the safety logic runs in tests with a fake track and fake timers.
 
@@ -100,6 +102,8 @@ interface Current {
   lastTorchCheck: number;
   torchOffSince: number | null;
   ending: boolean;
+  /** The core has been in MEASURING. */
+  measured: boolean;
 }
 
 /** Waiting between sessions: since when (frame time) and the cover history of dormant. */
@@ -251,6 +255,7 @@ export async function runCamera(
       lastTorchCheck: performance.now(),
       torchOffSince: null,
       ending: false,
+      measured: false,
     };
     host.setControl(control, session);
     host.post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
@@ -387,9 +392,15 @@ export async function runCamera(
           { tS, grid, dropped: s.drops.push(tS), accel: Number.NaN, torch: torchOn(track) ? 1 : 0, lensId: 0 },
           lastFrameWall - t0,
         );
+        s.measured ||= u.state === "MEASURING";
         if (runner.ended) {
           const end = await endSession("session ended");
           if (!ended) await afterSession(end);
+        } else if (s.measured && u.state === "WAITING_FINGER") {
+          s.info.restart = "finger gone > 2 s";
+          host.post({ type: "restart" });
+          await endSession("finger gone > 2 s: a new attempt");
+          if (!ended) await beginSession();
         } else if (u.command.type === "TORCH_OFF") {
           void setTorch(false, "core command");
         }

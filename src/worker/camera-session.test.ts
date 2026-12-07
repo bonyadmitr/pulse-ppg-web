@@ -17,8 +17,9 @@ const FINGER: Rgb = [200, 25, 20];
 const ROOM: Rgb = [120, 120, 120];
 const DARK: Rgb = [5, 3, 3];
 
-/** Ends of the fake core's sessions, in order: after that many frames, with that result; missing = never ends. */
-type Plan = { frames: number; reason: string | null }[];
+/** Ends of the fake core's sessions, in order: after that many frames, with that result; missing = never ends.
+ *  `reset`: MEASURING from frame `frames / 2`, back to WAITING_FINGER at `frames` (the core's reset). */
+type Plan = { frames: number; reason: string | null; reset?: boolean }[];
 
 function fakeCore(plan: Plan, index: number): CoreApi {
   let state = 2;
@@ -29,7 +30,10 @@ function fakeCore(plan: Plan, index: number): CoreApi {
     push_frame: () => {
       frames++;
       const end = plan[index];
-      if (state === 2 && end && frames >= end.frames) {
+      if (end?.reset) {
+        if (frames >= end.frames) state = 2;
+        else if (frames >= end.frames / 2) state = 4;
+      } else if (state === 2 && end && frames >= end.frames) {
         state = end.reason === null ? 5 : 6;
         reason = end.reason;
       }
@@ -344,6 +348,21 @@ describe("measurements without taps (D23)", () => {
     expect(s.sessions()).toBe(2);
     s.control()?.stop("user");
     await s.advance(3);
+    await s.running;
+  });
+
+  it("a core reset (finger gone > 2 s) ends the attempt and starts a new session with its own budget", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 60, reason: null, reset: true }] });
+    await s.advance(2.5);
+    expect(s.of("restart")).toHaveLength(1);
+    expect(s.of("done")).toHaveLength(1);
+    expect(s.recording(0).restart).toBe("finger gone > 2 s");
+    expect(s.sessions()).toBe(2);
+    expect(s.of("started")).toHaveLength(2);
+    expect(s.settings.torch).toBe(true);
+    expect(s.of("camera-end")).toHaveLength(0);
+    s.control()?.stop("user");
+    await s.advance(1);
     await s.running;
   });
 

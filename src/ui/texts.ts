@@ -40,6 +40,8 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
 
 /** D22: the finger was gone > 2 s and the measurement went back to waiting. */
 export const RESET_TEXT = "Палец убран, замер сброшен — положите палец снова";
+/** After that reset, until the new attempt has clean time. */
+export const RESTARTED_TEXT = "Замер идёт заново — палец отрывался";
 /** D23: between measurements. */
 export const ARMING_TEXT = "Уберите палец — следующий замер начнётся, когда вы снова положите палец.";
 export const DORMANT_TEXT =
