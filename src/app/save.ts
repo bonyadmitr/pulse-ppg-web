@@ -4,7 +4,7 @@
 import type { Recording } from "../session/recording";
 
 export function fileName(rec: Recording): string {
-  const model = String((rec.config?.model_id ?? "web").replace(/[^\w-]+/g, ""));
+  const model = String((rec.config?.model_id ?? "web").replace(/[^\w]+/g, "-"));
   return `ppg-${rec.source}-${model}-${rec.created.replace(/[:.]/g, "-")}.json`;
 }
 

@@ -1,18 +1,18 @@
-// The measurement screen (design §4.5): setup once (camera, phone model), then one screen with the state, the live
+// The measurement screen (design §4.5): setup once (the camera), then one screen with the state, the live
 // pulse, the clean time out of 18 s, the wave, the hint and the result. The worker owns the core; this thread owns
 // the camera permission, the preview, the accelerometer, the wake lock, storage and the screen.
 
 import "./style.css";
 import { cameraSupported, describeError, listCameras, openCamera, preferredCamera, stopStream } from "./app/camera";
 import { MotionSource } from "./app/motion";
-import { guessModel, loadPrefs, type Prefs, savePrefs } from "./app/prefs";
+import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
 import { saveRecording } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
 import { DebugPanel } from "./ui/debug-panel";
 import { byId, h, paintGrid } from "./ui/dom";
-import { DOCTOR_TEXT, HINT_TEXT, MODELS, resultLine, resultView, STATE_TEXT } from "./ui/texts";
+import { DOCTOR_TEXT, HINT_TEXT, resultLine, resultView, STATE_TEXT } from "./ui/texts";
 import { WaveView } from "./ui/wave";
 import type { FromWorker, ToWorker } from "./worker/protocol";
 
@@ -27,7 +27,6 @@ const ui = {
   setup: byId("setup"),
   allow: byId<HTMLButtonElement>("allow"),
   camera: byId<HTMLSelectElement>("camera"),
-  model: byId<HTMLSelectElement>("model"),
   setupVideo: byId<HTMLVideoElement>("setup-video"),
   setupDone: byId<HTMLButtonElement>("setup-done"),
   setupError: byId("setup-error"),
@@ -110,8 +109,7 @@ function setPhase(p: Phase): void {
 }
 
 function showCameraLine(): void {
-  const model = MODELS.find((m) => m.id === prefs?.model)?.label ?? prefs?.model ?? "—";
-  ui.cameraLine.textContent = prefs ? `Камера: ${prefs.cameraLabel ?? "задняя"} · телефон: ${model}` : "";
+  ui.cameraLine.textContent = prefs ? `Камера: ${prefs.cameraLabel ?? "задняя"}` : "";
 }
 
 function resetStage(): void {
@@ -187,11 +185,6 @@ async function releaseCapture(): Promise<void> {
 
 // ----- setup -----
 
-function fillModels(): void {
-  ui.model.replaceChildren(...MODELS.map((m) => new Option(m.label, m.id)));
-  ui.model.value = prefs?.model ?? guessModel();
-}
-
 let setupPreviewCall = 0;
 
 async function startSetupPreview(): Promise<void> {
@@ -242,7 +235,6 @@ async function onAllow(): Promise<void> {
 }
 
 function openSetup(): void {
-  fillModels();
   ui.setup.hidden = false;
   ui.measure.hidden = true;
   ui.setupDone.disabled = ui.camera.options.length === 0;
@@ -251,7 +243,7 @@ function openSetup(): void {
 
 function closeSetup(): void {
   const opt = ui.camera.selectedOptions[0];
-  prefs = { cameraId: opt?.value ?? null, cameraLabel: opt?.text ?? null, model: ui.model.value };
+  prefs = { cameraId: opt?.value ?? null, cameraLabel: opt?.text ?? null };
   savePrefs(prefs);
   stopSetupPreview();
   ui.setup.hidden = true;
@@ -320,11 +312,15 @@ async function startMeasurement(): Promise<void> {
   ui.liveVideo.srcObject = new MediaStream([previewTrack]);
   ui.liveView.hidden = false;
   ui.liveVideo.play().catch(() => {});
-  const config: SessionConfig = { model_id: prefs.model, mode: "web_floating", wb_locked: false, linear_rgb: false };
+  const config: SessionConfig = {
+    model_id: `web ${screenId}`,
+    mode: "web_floating",
+    wb_locked: false,
+    linear_rgb: false,
+  };
   const meta = {
     user_agent: navigator.userAgent,
     screen: screenId,
-    model: prefs.model,
     camera_label: track.label,
     camera_choice: prefs.cameraLabel,
     cameras: cameraLabels,
@@ -510,7 +506,6 @@ ui.replayFile.onchange = async () => {
   await startReplay(file.name, await file.text());
 };
 
-fillModels();
 showCameraLine();
 resetStage();
 setPhase("loading");

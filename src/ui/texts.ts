@@ -47,12 +47,6 @@ export const EARLY_TEXT = "Замер короче обычного.";
 export const DOCTOR_TEXT =
   "Это тестовая версия, не медицинское изделие. Если вас беспокоит самочувствие или сердце — проверьтесь у врача.";
 
-export const MODELS = [
-  { id: "iPhone 12", label: "iPhone 12" },
-  { id: "iPhone 16", label: "iPhone 16" },
-  { id: "other", label: "другой" },
-] as const;
-
 export interface ResultView {
   headline: string;
   quality: string;
