@@ -75,8 +75,9 @@ export class WaveView {
     const k = this.range ? 1 - Math.exp(-(now - this.drawnAt) / 1000 / EASE_S) : 1;
     this.drawnAt = now;
     const [plo, phi] = this.range ?? [tlo, thi];
-    const lo = plo + (tlo - plo) * k;
-    const hi = phi + (thi - phi) * k;
+    // a wider wave takes its range at once (no clipped tops when the core finds the pulse); a narrower one eases in
+    const lo = tlo < plo ? tlo : plo + (tlo - plo) * k;
+    const hi = thi > phi ? thi : phi + (thi - phi) * k;
     this.range = [lo, hi];
     const span = hi - lo || 1;
     const pad = h * 0.12;

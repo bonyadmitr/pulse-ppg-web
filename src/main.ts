@@ -72,6 +72,7 @@ const ui = {
   exportStatus: byId("export-status"),
   clearButton: byId<HTMLButtonElement>("clear"),
   siteVersion: byId("site-version"),
+  wave: byId<HTMLCanvasElement>("wave"),
   sessionList: byId<HTMLUListElement>("session-list"),
   announce: byId("announce"),
 };
@@ -242,6 +243,7 @@ function showUpdate(u: CoreUpdate, beats: number): void {
   }
   showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
+  ui.wave.classList.toggle("searching", u.quality !== "GOOD" && u.quality !== "FAIR");
   // while waiting, the state line already says where the finger goes
   const hint = u.state === "WAITING_FINGER" && u.hint === "PLACE_FINGER" ? "NONE" : u.hint;
   ui.hint.textContent = HINT_TEXT[hint] || cameraWarning;

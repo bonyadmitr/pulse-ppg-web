@@ -339,6 +339,12 @@ a:focus-visible {
   height: 18%;
   margin-top: 6%;
   color: #fff;
+  transition: opacity 0.4s ease;
+}
+
+/* the core sees no pulse yet: the wave is that of its working candidate, often noise — shown dimmed (D41) */
+.wave.searching {
+  opacity: 0.3;
 }
 
 .state-line {
