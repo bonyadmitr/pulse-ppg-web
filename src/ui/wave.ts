@@ -22,6 +22,8 @@ export class WaveView {
   private readonly samples: number[] = [];
   private frame = 0;
   private range: [number, number] | null = null;
+  /** The core sends 0 until it has a wave: no flat line, no cliff where the wave starts (D41). */
+  private started = false;
   private drawnAt = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
@@ -29,11 +31,18 @@ export class WaveView {
   clear(): void {
     this.samples.length = 0;
     this.range = null;
+    this.started = false;
     this.schedule();
   }
 
   push(values: readonly number[]): void {
-    this.samples.push(...values);
+    let from = 0;
+    if (!this.started) {
+      from = values.findIndex((v) => v !== 0);
+      if (from < 0) return;
+      this.started = true;
+    }
+    this.samples.push(...values.slice(from));
     const max = SECONDS * FPS_GUESS;
     if (this.samples.length > max) this.samples.splice(0, this.samples.length - max);
     this.schedule();
