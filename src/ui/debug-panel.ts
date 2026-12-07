@@ -17,13 +17,17 @@ export class DebugPanel {
   private readonly log = byId<HTMLOListElement>("dbg-log");
   private readonly result = byId("dbg-result");
 
+  /** Asked for by the user; the page hides it during a measurement but it keeps filling. */
+  private enabled = false;
+
   get open(): boolean {
-    return !this.root.hidden;
+    return this.enabled;
   }
 
   toggle(): boolean {
-    this.root.hidden = !this.root.hidden;
-    return this.open;
+    this.enabled = !this.enabled;
+    this.root.hidden = !this.enabled;
+    return this.enabled;
   }
 
   reset(): void {

@@ -6,6 +6,7 @@
 
 import "./style.css";
 import { cameraSupported, describeError, listCameras, openCamera, preferredCamera, stopStream } from "./app/camera";
+import { outcomeOf } from "./app/outcome";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
 import { saveRecording } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
@@ -135,7 +136,7 @@ function show(s: Screen): void {
   const aside = s === "home" || s === "result";
   ui.history.hidden = !aside;
   ui.tools.hidden = !aside;
-  ui.debug.hidden = !aside || ui.debugToggle.getAttribute("aria-expanded") !== "true";
+  ui.debug.hidden = !aside || !debug.open;
   if (s === "measure") window.scrollTo(0, 0);
   updateButtons();
 }
@@ -155,7 +156,7 @@ function showCameraLine(): void {
 
 function resetStage(): void {
   ui.state.textContent = STATE_TEXT.PREPARING;
-  ui.bpm.textContent = "—";
+  showBpm(0);
   ui.hint.textContent = "";
   ui.elapsed.textContent = "";
   ui.heart.classList.remove("on");
@@ -168,9 +169,15 @@ function resetStage(): void {
 function showProgress(clean: number, target: number): void {
   const share = Math.max(0, Math.min(1, clean / target));
   ui.arc.style.strokeDashoffset = String(100 - share * 100);
+  ui.arc.style.opacity = share > 0 ? "1" : "0";
   ui.progress.setAttribute("aria-valuenow", clean.toFixed(1));
   ui.progress.setAttribute("aria-valuemax", String(target));
   ui.clean.textContent = `${clean.toFixed(0)} из ${target} с чистого сигнала`;
+}
+
+function showBpm(bpm: number): void {
+  ui.bpm.textContent = bpm > 0 ? String(bpm) : "—";
+  ui.bpm.classList.toggle("empty", bpm <= 0);
 }
 
 function stateText(state: CoreUpdate["state"]): string {
@@ -190,7 +197,7 @@ function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
     resetNotice = false;
     ui.state.textContent = STATE_TEXT.MEASURING;
   }
-  ui.bpm.textContent = u.liveBpm > 0 ? String(u.liveBpm) : "—";
+  showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
   ui.hint.textContent = HINT_TEXT[u.hint];
   ui.elapsed.textContent = `${elapsed.toFixed(0)} с`;
@@ -321,24 +328,29 @@ async function startCamera(): Promise<void> {
   cameraOn = true;
   cameraSent = false;
   cancelled = false;
+  restarting = false;
   pendingNotes.length = 0;
   pageNote("tap: measure");
   resetStage();
   debug.reset();
   ui.liveVideo.hidden = false;
   show("measure");
-  const wake = await requestWakeLock();
-  pageNote(`wake lock: ${wake}`);
+  // Both asked at once, inside the tap: the camera must not wait for the wake lock.
+  const wakeAsked = requestWakeLock();
   const t0 = performance.now();
   let stream: MediaStream;
+  let wake = "pending";
   try {
     stream = await openCamera(prefs.cameraId);
+    wake = await wakeAsked;
+    pageNote(`wake lock: ${wake}`);
     if (cancelled) {
       stopStream(stream);
       throw new DOMException("stopped while opening the camera", "AbortError");
     }
   } catch (e) {
     cameraOn = false;
+    await wakeAsked; // never rejects; released below with the capture
     await releaseCapture();
     goHome((e as Error).name === "AbortError" ? "" : describeError(e));
     return;
@@ -408,42 +420,32 @@ async function startReplay(name: string, text: string): Promise<void> {
   send({ type: "replay", name, text, speed: Number(ui.replaySpeed.value) });
 }
 
-/** The finger never reached the measurement. */
-function untouched(recording: Recording): boolean {
-  return !recording.updates.some((u) => u.state === "SETTLING" || u.state === "MEASURING");
+/** Keeps a recording on the phone; a failure is said on the result screen (`shown`) or above «Измерить». */
+function store(recording: Recording, id: string, shown: boolean): void {
+  putSession(id, recording)
+    .then(renderSessions)
+    .catch((e) => {
+      const text = `Запись не сохранилась на телефоне (${(e as Error).name}) — сохраните её файлом.`;
+      if (shown) ui.saveStatus.textContent = text;
+      else goHome(text);
+    });
 }
 
-async function store(recording: Recording): Promise<string> {
+function onDone(result: SessionResult | null, recording: Recording): void {
+  if (recording.source === "app") recording.errors_page = pageErrors.splice(0);
+  const o = outcomeOf(recording, { restart: restarting, cancelled });
+  const wasRestart = restarting;
+  restarting = false;
+  if (!wasRestart) replaying = false;
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
-  try {
-    await putSession(id, recording);
-  } catch (e) {
-    ui.saveStatus.textContent = `Запись не сохранилась на телефоне (${(e as Error).name}) — сохраните её файлом.`;
-  }
-  void renderSessions();
-  return id;
-}
-
-async function onDone(result: SessionResult | null, recording: Recording): Promise<void> {
-  const app = recording.source === "app";
-  if (app) recording.errors_page = pageErrors.splice(0);
-  if (restarting) {
-    // An attempt reset by the finger gone > 2 s: kept in the list, not shown; a new attempt follows (D29).
-    restarting = false;
-    await store(recording);
-    return;
-  }
-  replaying = false;
-  if (app && (cancelled || (untouched(recording) && result?.failure_reason !== "no_finger"))) {
-    // «Отмена» or the page hidden: back home; the recording is kept if the finger reached the measurement.
-    if (!untouched(recording)) await store(recording);
+  if (o.show) {
+    current = { id: o.store ? id : "", recording };
+    showResult(result);
+    if (result) debug.showResult(result);
+  } else if (!wasRestart) {
     goHome();
-    return;
   }
-  const keep = app && !untouched(recording);
-  current = keep ? { id: await store(recording), recording } : { id: "", recording };
-  showResult(result);
-  if (result) debug.showResult(result);
+  if (o.store) store(recording, id, o.show);
 }
 
 /** The watch readings go into the stored recording as they are typed. */
@@ -561,7 +563,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       showUpdate(m.update, m.elapsed, m.beats);
       break;
     case "grid":
-      if (!ui.tools.hidden) paintGrid(ui.liveGrid, m.grid);
+      paintGrid(ui.liveGrid, m.grid);
       break;
     case "debug":
       if (debug.open) debug.showSnapshot(m.snapshot, m.stats);
@@ -570,7 +572,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       debug.addLog(m.entry);
       break;
     case "done":
-      void onDone(m.result, m.recording);
+      onDone(m.result, m.recording);
       break;
     case "error":
       pageNote(`worker error: ${m.message}`);

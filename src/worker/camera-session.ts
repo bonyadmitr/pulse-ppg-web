@@ -120,8 +120,10 @@ export async function runCamera(
   let reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
 
+  /** Into the running session's journal; with none (before the first frame, between attempts) also into the notes
+   *  every following session starts with. */
   const note = (text: string, kind: LogKind = "platform", camera = false) => {
-    if (camera) cameraNotes.push({ kind, text });
+    if (camera || !cur) cameraNotes.push({ kind, text });
     if (cur) cur.session.note(kind, text);
     else host.post({ type: "log", entry: { t: null, kind, text } });
   };
@@ -160,9 +162,13 @@ export async function runCamera(
     try {
       return s.session.finish("app", s.info);
     } finally {
-      s.core.free();
       cur = null;
       host.setControl(control, null);
+      try {
+        s.core.free();
+      } catch (e) {
+        note(`core free: ${(e as Error).message}`, "error");
+      }
     }
   };
 
@@ -171,13 +177,16 @@ export async function runCamera(
     if (ended) return;
     ended = true;
     clearInterval(timer);
-    const off = setTorch(false, why);
-    await endSession(why);
-    await Promise.race([off, sleep(TORCH_OFF_WAIT_MS)]);
-    reader?.cancel().catch(() => {});
-    track.stop();
-    host.setControl(null, null);
-    host.post({ type: "camera-end", reason: why });
+    try {
+      // the torch first, so that its answer is still in the session's journal
+      await Promise.race([setTorch(false, why), sleep(TORCH_OFF_WAIT_MS)]);
+      await endSession(why);
+    } finally {
+      reader?.cancel().catch(() => {});
+      track.stop();
+      host.setControl(null, null);
+      host.post({ type: "camera-end", reason: why });
+    }
   };
 
   const beginSession = async (): Promise<void> => {
@@ -211,7 +220,7 @@ export async function runCamera(
     host.setControl(control, session);
     host.post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
     for (const n of cameraNotes) session.note(n.kind, n.text, null);
-    session.note("platform", `session start; torch: ${torchResult}`, null);
+    session.note("platform", `session start; torch: ${torchResult}, on now: ${torchOn(track)}`, null);
     if (torchResult !== "ok") session.runner.event("TORCH_UNAVAILABLE");
   };
 

@@ -8,7 +8,7 @@ export const STATE_TEXT: Record<StateName, string> = {
   PREPARING: "Включаю камеру",
   WAITING_FINGER: "Положите палец",
   SETTLING: "Подстраиваюсь",
-  MEASURING: "Замер",
+  MEASURING: "Держите палец неподвижно",
   COMPLETED: "Готово",
   FAILED: "Замер не удался",
 };

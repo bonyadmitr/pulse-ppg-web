@@ -1,6 +1,7 @@
 // The camera in the worker on a fake track, a fake frame reader and fake timers: the safety logic (A6: watchdog,
-// torch limit, torch kept on, stop) and the measurements one after another without taps (D23). The core is a stand-in
-// whose sessions end when a test says so, so every other end comes from the platform.
+// torch limit, torch kept on, stop), one measurement per camera with a new attempt after a reset (D29, D30) and the
+// debug journal. The core is a stand-in whose sessions end when a test says so, so every other end comes from the
+// platform.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionConfig } from "../session/recording";
@@ -110,7 +111,7 @@ function fakeTrack() {
   return { track, settings, applied, state, trackStop: stop };
 }
 
-function start(seconds: number, opts: { fps?: number; plan?: Plan } = {}) {
+function start(seconds: number, opts: { fps?: number; plan?: Plan; freeThrows?: boolean; torchDelayMs?: number } = {}) {
   const fps = opts.fps ?? 30;
   const plan = opts.plan ?? [];
   const posts: FromWorker[] = [];
@@ -132,7 +133,10 @@ function start(seconds: number, opts: { fps?: number; plan?: Plan } = {}) {
           throw new Error("no debug");
         },
       );
-      return { core: { free: () => {} }, session };
+      const free = () => {
+        if (opts.freeThrows) throw new Error("free failed");
+      };
+      return { core: { free }, session };
     },
     openReader: () => fakeReader(fps, seconds, () => scene.rgb),
     setControl: (c) => {
@@ -140,7 +144,8 @@ function start(seconds: number, opts: { fps?: number; plan?: Plan } = {}) {
     },
   };
   const t = fakeTrack();
-  const running = runCamera(host, t.track, CONFIG, {});
+  t.state.delayMs = opts.torchDelayMs ?? 0;
+  const running = runCamera(host, t.track, CONFIG, {}).catch(() => {});
   const of = <K extends FromWorker["type"]>(type: K) =>
     posts.filter((m): m is Extract<FromWorker, { type: K }> => m.type === type);
   const recording = (i = 0) => {
@@ -266,27 +271,44 @@ describe("one measurement per camera (D29, D30)", () => {
     expect(s.lastTorch()).toBe(false);
   });
 
-  it("a slow torch-on for the new attempt is no watchdog", async () => {
-    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 60, reason: null, reset: true }] });
-    await s.advance(1);
-    s.state.delayMs = 1500; // the frame loop waits this long for the torch constraint of the new session
-    s.settings.torch = false;
-    await s.advance(4);
+  it("a slow torch-on is no watchdog: the frame loop waits for the constraint, the session runs", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { torchDelayMs: 1500 });
+    await s.advance(6);
     expect(s.of("camera-end")).toHaveLength(0);
-    expect(s.sessions()).toBe(2);
+    expect(s.sessions()).toBe(1);
+    expect(s.settings.torch).toBe(true);
+    s.state.delayMs = 0;
     s.control()?.stop("user");
     await s.advance(3);
     await s.running;
+    expect(s.log()).toMatch(/torch on \(session\): ok, 1500 ms/);
   });
 
-  it("page notes go into the journal of the recording", async () => {
+  it("the journal gets the page notes (before and during the session), the torch timing and the end", async () => {
     const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: null }] });
-    s.control()?.note("page", "tap: start");
+    await s.advance(0.01); // the camera is set up, the first frame not there yet
+    s.control()?.note("page", "tap: measure");
     await s.advance(0.5);
     s.control()?.note("page", "visibility: visible");
     await s.advance(2);
     await s.running;
-    const page = (s.recording().platform_log as { kind: string; text: string }[]).filter((e) => e.kind === "page");
-    expect(page.map((e) => e.text)).toEqual(["tap: start", "visibility: visible"]);
+    const log = s.recording().platform_log as { kind: string; text: string }[];
+    expect(log.filter((e) => e.kind === "page").map((e) => e.text)).toEqual(["tap: measure", "visibility: visible"]);
+    const text = log.map((e) => e.text).join("\n");
+    expect(text).toMatch(/torch on \(session\): ok/);
+    expect(text).toMatch(/torch off \(session ended\): ok/);
+    expect(text).toMatch(/end: session ended/);
+  });
+
+  it("a failing core cleanup still turns the torch off, stops the track and tells the page", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { freeThrows: true });
+    await s.advance(1);
+    s.control()?.stop("user");
+    await s.advance(1);
+    await s.running;
+    expect(s.of("done")).toHaveLength(1);
+    expect(s.of("camera-end")).toHaveLength(1);
+    expect(s.trackStop).toHaveBeenCalled();
+    expect(s.lastTorch()).toBe(false);
   });
 });
