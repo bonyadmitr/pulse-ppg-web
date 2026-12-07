@@ -17,6 +17,14 @@ export function reportParts(head: ReportHead, journal: JournalLine[], recordings
   return [open, ...recordings.map((r, i) => (i > 0 ? `,${r}` : r)), "]}"];
 }
 
+/** The report gzipped (D37: the numbers of a recording shrink ~4.5×, nothing is lost); null where the browser has no
+ *  CompressionStream — then the plain JSON goes. `bundle-split.py` reads both. */
+export async function gzipped(blob: Blob): Promise<Blob | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  const stream = blob.stream().pipeThrough(new CompressionStream("gzip"));
+  return new Blob([await new Response(stream).arrayBuffer()], { type: "application/gzip" });
+}
+
 /** «1,2 МБ» or «640 КБ». */
 export function sizeText(bytes: number): string {
   if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1).replace(".", ",")} МБ`;

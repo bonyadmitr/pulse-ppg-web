@@ -9,7 +9,7 @@ import { cameraSupported, describeError, listCameras, openCamera, preferredCamer
 import { Journal } from "./app/journal";
 import { outcomeOf } from "./app/outcome";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
-import { type ReportHead, reportParts, sizeText } from "./app/report";
+import { gzipped, type ReportHead, reportParts, sizeText } from "./app/report";
 import { saveBlob } from "./app/save";
 import { clearSessions, getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
@@ -395,6 +395,15 @@ async function requestWakeLock(): Promise<string> {
   }
 }
 
+/** The camera permission before asking (D37): «prompt» means Safari showed its question, which is in the opening time. */
+async function cameraPermission(): Promise<string> {
+  try {
+    return (await navigator.permissions.query({ name: "camera" as PermissionName })).state;
+  } catch {
+    return "unknown";
+  }
+}
+
 /** On a tap (D30): the gesture lets Safari give the camera, the torch and the wake lock. */
 async function startCamera(): Promise<void> {
   if (cameraOn || !prefs) return;
@@ -411,6 +420,7 @@ async function startCamera(): Promise<void> {
   show("measure");
   // Both asked at once, inside the tap: the camera must not wait for the wake lock.
   const wakeAsked = requestWakeLock();
+  const permission = cameraPermission(); // not awaited before the camera: the tap's gesture must reach getUserMedia
   const t0 = performance.now();
   let stream: MediaStream;
   let wake = "pending";
@@ -430,7 +440,9 @@ async function startCamera(): Promise<void> {
     return;
   }
   const track = stream.getVideoTracks()[0];
-  pageNote(`camera opened in ${Math.round(performance.now() - t0)} ms: ${track.label}`);
+  pageNote(
+    `camera opened in ${Math.round(performance.now() - t0)} ms (permission before: ${await permission}): ${track.label}`,
+  );
   if (prefs.cameraLabel && track.label && track.label !== prefs.cameraLabel) {
     pageNote(`chosen camera "${prefs.cameraLabel}" not available`);
     cameraWarning = `Выбранная камера недоступна — снимает «${track.label}». Проверьте настройку.`;
@@ -571,8 +583,14 @@ async function prepareReport(): Promise<void> {
       });
       if (rec) recordings.push(JSON.stringify(rec));
     }
-    const blob = new Blob(reportParts(head, journal.all(), recordings), { type: "application/json" });
-    report = { name: `ppg-journal-${created.replace(/[:.]/g, "-")}.json`, blob };
+    const plain = new Blob(reportParts(head, journal.all(), recordings), { type: "application/json" });
+    const gz = await gzipped(plain).catch((e) => {
+      pageNote(`report: gzip failed: ${(e as Error).message}`, "error");
+      return null;
+    });
+    const blob = gz ?? plain;
+    pageNote(`report: ${plain.size} bytes${gz ? `, gzip ${gz.size}` : ", no gzip"}`);
+    report = { name: `ppg-journal-${created.replace(/[:.]/g, "-")}.json${gz ? ".gz" : ""}`, blob };
     ui.exportButton.textContent = `Отправить файл (${sizeText(blob.size)})`;
     ui.exportStatus.textContent = "Файл готов.";
   } catch (e) {
