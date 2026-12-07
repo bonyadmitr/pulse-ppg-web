@@ -8,6 +8,7 @@ export type StopReason = "user" | "hidden";
 export type ToWorker =
   | { type: "camera"; track: MediaStreamTrack; config: SessionConfig; meta: Record<string, unknown> }
   | { type: "note"; kind: LogKind; text: string }
+  | { type: "load-core" }
   | { type: "stop"; reason: StopReason };
 
 export type LogKind = "state" | "hint" | "command" | "event" | "platform" | "page" | "error";
@@ -21,7 +22,7 @@ export interface LogEntry {
 
 export type FromWorker =
   | { type: "ready"; version: string }
-  | { type: "fatal"; message: string }
+  | { type: "core-retry"; message: string; attempt: number }
   | { type: "started"; source: "camera"; name: string }
   | { type: "tick"; waves: number[]; beats: number; update: CoreUpdate }
   | { type: "log"; entry: LogEntry }

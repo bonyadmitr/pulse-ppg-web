@@ -662,12 +662,13 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       coreReady = true;
       coreVersion = m.version;
       journal.add("page", `core ready: ${m.version}`);
+      ui.fatal.hidden = true;
       updateButtons();
       break;
-    case "fatal":
+    case "core-retry":
       ui.fatal.hidden = false;
-      ui.fatal.textContent = "Сайт загрузился не полностью — обновите страницу.";
-      journal.add("error", `core did not load: ${m.message}`);
+      ui.fatal.textContent = "Загружаю сайт ещё раз… Если долго — проверьте интернет или обновите страницу.";
+      journal.add("error", `${m.message} (try ${m.attempt})`);
       break;
     case "started":
       if (continuing) {
@@ -734,6 +735,7 @@ worker.onerror = (e) => {
 document.addEventListener("visibilitychange", () => {
   pageNote(`visibility: ${document.visibilityState}`);
   if (document.hidden) journal.flush();
+  else if (!coreReady) send({ type: "load-core" }); // D43: a load cut off in the background is retried at once
   if (document.hidden && cameraOn) {
     cancelled = true;
     send({ type: "stop", reason: "hidden" });

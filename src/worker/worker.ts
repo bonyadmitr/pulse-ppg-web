@@ -58,6 +58,9 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     case "stop":
       active?.stop(m.reason);
       break;
+    case "load-core":
+      void loadCore();
+      break;
     case "camera":
       if (busy()) {
         m.track.stop();
@@ -75,23 +78,28 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
 self.addEventListener("error", (e) => active?.session?.note("error", `worker: ${e.message}`));
 self.addEventListener("unhandledrejection", (e) => active?.session?.note("error", `worker: ${String(e.reason)}`));
 
-/** The core's .wasm may fail to load right after the site is updated or while the page wakes up («Load failed» in the
- *  journal): three tries a second apart before giving up (D43). */
-async function loadCore(tries = 3): Promise<void> {
-  for (let i = 1; ; i++) {
-    try {
-      await initCore({ module_or_path: wasmUrl });
-      return;
-    } catch (e) {
-      if (i >= tries) throw e;
-      await new Promise((r) => setTimeout(r, 1000));
-    }
+/** The core's .wasm fails to load when Safari suspends the page while it loads (opened or restored in the background,
+ *  the phone locked: «Load failed» in the journal). Retried with a growing pause up to 8 s, and at once when the page
+ *  asks (it came back on screen), until it loads (D43). */
+let coreLoaded = false;
+let coreLoading = false;
+let coreAttempt = 0;
+
+async function loadCore(): Promise<void> {
+  if (coreLoaded || coreLoading) return;
+  coreLoading = true;
+  coreAttempt += 1;
+  try {
+    await initCore({ module_or_path: wasmUrl });
+    coreLoaded = true;
+    version = core_version();
+    post({ type: "ready", version });
+  } catch (e) {
+    post({ type: "core-retry", message: `core did not load: ${(e as Error).message}`, attempt: coreAttempt });
+    setTimeout(() => void loadCore(), Math.min(8000, 1000 * 2 ** (coreAttempt - 1)));
+  } finally {
+    coreLoading = false;
   }
 }
 
-loadCore()
-  .then(() => {
-    version = core_version();
-    post({ type: "ready", version });
-  })
-  .catch((e) => post({ type: "fatal", message: `core did not load: ${(e as Error).message}` }));
+void loadCore();
