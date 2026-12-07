@@ -1,16 +1,34 @@
-// The pulse wave of the core (`wave_sample`, one per frame) over the last seconds, scaled to its own range.
+// The pulse wave of the core (`wave_sample`, one per frame) over the last seconds, scaled to its own range — the range
+// of the last RANGE_S only, eased in (D41): a jolt of the settling finger must not squash the pulse for the whole 6 s
+// on screen, and then make it «suddenly grow» when the jolt scrolls out.
 
 const SECONDS = 6;
 const FPS_GUESS = 60;
+const RANGE_S = 2.5;
+const EASE_S = 0.5;
+
+/** [lo, hi] of the last RANGE_S of samples. */
+export function recentRange(s: readonly number[]): [number, number] {
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  for (let i = Math.max(0, s.length - RANGE_S * FPS_GUESS); i < s.length; i++) {
+    if (s[i] < lo) lo = s[i];
+    if (s[i] > hi) hi = s[i];
+  }
+  return [lo, hi];
+}
 
 export class WaveView {
   private readonly samples: number[] = [];
   private frame = 0;
+  private range: [number, number] | null = null;
+  private drawnAt = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
 
   clear(): void {
     this.samples.length = 0;
+    this.range = null;
     this.schedule();
   }
 
@@ -43,12 +61,14 @@ export class WaveView {
     ctx.clearRect(0, 0, w, h);
     const s = this.samples;
     if (s.length < 2) return;
-    let lo = Number.POSITIVE_INFINITY;
-    let hi = Number.NEGATIVE_INFINITY;
-    for (const v of s) {
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
-    }
+    const [tlo, thi] = recentRange(s);
+    const now = performance.now();
+    const k = this.range ? 1 - Math.exp(-(now - this.drawnAt) / 1000 / EASE_S) : 1;
+    this.drawnAt = now;
+    const [plo, phi] = this.range ?? [tlo, thi];
+    const lo = plo + (tlo - plo) * k;
+    const hi = phi + (thi - phi) * k;
+    this.range = [lo, hi];
     const span = hi - lo || 1;
     const pad = h * 0.12;
     const n = SECONDS * FPS_GUESS;
@@ -59,7 +79,7 @@ export class WaveView {
     ctx.beginPath();
     for (let i = 0; i < s.length; i++) {
       const x = x0 + (i / (n - 1)) * w;
-      const y = pad + (1 - (s[i] - lo) / span) * (h - 2 * pad);
+      const y = pad + (1 - Math.min(1.1, Math.max(-0.1, (s[i] - lo) / span))) * (h - 2 * pad);
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
