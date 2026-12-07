@@ -22,7 +22,6 @@ import {
   HINT_TEXT,
   QUALITY_TEXT,
   resultView,
-  SEARCHING_TEXT,
   STATE_TEXT,
 } from "./ui/texts";
 import { WaveView } from "./ui/wave";
@@ -209,11 +208,11 @@ function showBpm(bpm: number): void {
   ui.bpm.parentElement?.classList.toggle("no-number", bpm <= 0);
 }
 
-/** The line under the dial: the core's state; while measuring, whether it has found the pulse. A reset (finger gone
- *  > 2 s) is not told — the measurement simply goes on (D31); the journal has it. */
+/** The line under the dial: the core's state. While measuring it stays one calm line (D40): a vanished live number is
+ *  told by «Ищу пульс» in the dial, not by a new instruction that reads as blame. A reset (finger gone > 2 s) is not
+ *  told — the measurement simply goes on (D31); the journal has it. */
 function stateLine(u: CoreUpdate): string {
-  if (u.state !== "MEASURING") return STATE_TEXT[u.state];
-  return u.liveBpm > 0 ? STATE_TEXT.MEASURING : SEARCHING_TEXT;
+  return STATE_TEXT[u.state];
 }
 
 /** The short label inside the dial (as the apps do): where the finger is, until the pulse shows. */

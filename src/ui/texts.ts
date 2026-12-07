@@ -8,7 +8,7 @@ export const STATE_TEXT: Record<StateName, string> = {
   PREPARING: "Включаю камеру",
   WAITING_FINGER: "Слегка накройте подушечкой пальца камеру и вспышку, не давите",
   SETTLING: "Подстраиваюсь",
-  MEASURING: "Держите палец неподвижно",
+  MEASURING: "Продолжайте держать палец, не давите",
   COMPLETED: "Готово",
   FAILED: "Замер не удался",
 };
@@ -38,8 +38,6 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
   low_quality: "Сигнал слишком неровный для итога. Попробуйте ещё раз и держите палец неподвижно.",
 };
 
-/** Measuring, but the core has no pulse yet (no live number). */
-export const SEARCHING_TEXT = "Держите палец неподвижно, не давите";
 /** A failed measurement in the list of previous ones. */
 export const FAILURE_SHORT: Record<FailureReason, string> = {
   interrupted: "прерван",
