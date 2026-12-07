@@ -104,6 +104,3 @@ export interface SessionResult {
   algo_version: string;
   log: Record<string, unknown> & { early?: boolean; check_a?: boolean };
 }
-
-/** Debug snapshot JSON of the core (spec v2 §5). Non-finite numbers come as the strings "NaN", "Infinity". */
-export type Num = number | string;

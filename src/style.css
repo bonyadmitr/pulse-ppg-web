@@ -143,12 +143,6 @@ input {
   color: var(--muted);
 }
 
-.fields {
-  display: grid;
-  gap: 12px;
-  margin: 12px 0;
-}
-
 button:focus-visible,
 select:focus-visible,
 input:focus-visible,

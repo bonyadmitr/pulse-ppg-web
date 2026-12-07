@@ -9,6 +9,7 @@ import { cameraSupported, describeError, listCameras, openCamera, preferredCamer
 import { Journal } from "./app/journal";
 import { outcomeOf } from "./app/outcome";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
+import { type ReportHead, reportParts, sizeText } from "./app/report";
 import { saveBlob } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
@@ -446,7 +447,7 @@ function summary(result: SessionResult | null, recording: Recording, restart: bo
 }
 
 function onDone(result: SessionResult | null, recording: Recording): void {
-  if (recording.source === "app") recording.errors_page = pageErrors.splice(0);
+  recording.errors_page = pageErrors.splice(0);
   const o = outcomeOf(recording, { restart: restarting, cancelled });
   journal.add("session", summary(result, recording, restarting));
   journal.flush();
@@ -468,6 +469,7 @@ let report: { name: string; blob: Blob } | null = null;
 function resetReport(): void {
   report = null;
   ui.exportButton.textContent = "Отправить журнал и замеры";
+  ui.exportStatus.textContent = "";
 }
 
 async function prepareReport(): Promise<void> {
@@ -479,24 +481,19 @@ async function prepareReport(): Promise<void> {
       return [];
     });
     const created = new Date().toISOString();
-    const head = { format: "pulse-ppg-bundle", version: 1, created, core: coreVersion, screen: screenId };
+    const head: ReportHead = { format: "pulse-ppg-bundle", version: 1, created, core: coreVersion, screen: screenId };
     pageNote(`report: journal ${journal.all().length} lines, ${metas.length} recordings`);
-    const parts: string[] = [
-      `${JSON.stringify(head).slice(0, -1)},"journal":${JSON.stringify(journal.all())},"recordings":[`,
-    ];
-    let n = 0;
+    const recordings: string[] = [];
     for (const m of metas) {
       const rec = await getRecording(m.id).catch((e) => {
         pageNote(`report: recording ${m.id} unreadable: ${(e as Error).message}`, "error");
         return null;
       });
-      if (rec) parts.push(`${n++ > 0 ? "," : ""}${JSON.stringify(rec)}`);
+      if (rec) recordings.push(JSON.stringify(rec));
     }
-    parts.push("]}");
-    const blob = new Blob(parts, { type: "application/json" });
+    const blob = new Blob(reportParts(head, journal.all(), recordings), { type: "application/json" });
     report = { name: `ppg-journal-${created.replace(/[:.]/g, "-")}.json`, blob };
-    const mb = (blob.size / 1e6).toFixed(1).replace(".", ",");
-    ui.exportButton.textContent = `Отправить файл (${mb} МБ)`;
+    ui.exportButton.textContent = `Отправить файл (${sizeText(blob.size)})`;
     ui.exportStatus.textContent = "Файл готов.";
   } catch (e) {
     resetReport();
@@ -664,7 +661,7 @@ showCameraLine();
 resetStage();
 void renderSessions();
 if (!cameraSupported()) {
-  goHome("Камера в этом браузере недоступна — можно только проиграть файл записи.");
+  goHome("Камера в этом браузере недоступна.");
 } else if (!prefs) {
   openSetup();
 } else {

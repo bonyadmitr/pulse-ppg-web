@@ -33,11 +33,10 @@ describe("after a session", () => {
     });
   });
 
-  it("a reset attempt is kept and not shown; a replay is shown and never kept", () => {
+  it("a reset attempt is kept and not shown", () => {
     expect(outcomeOf(rec("app", ["MEASURING", "WAITING_FINGER"]), { ...plain, restart: true })).toEqual({
       show: false,
       store: true,
     });
-    expect(outcomeOf(rec("replay", ["MEASURING"]), plain)).toEqual({ show: true, store: false });
   });
 });
