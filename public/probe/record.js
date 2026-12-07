@@ -7,6 +7,8 @@ const errors = [];
 let recording = null;
 let worker = null;
 let devices = [];
+let previewStream = null;
+const screenId = `${screen.width}x${screen.height}@${devicePixelRatio}`;
 
 window.addEventListener("error", (e) => errors.push(String(e.message)));
 window.addEventListener("unhandledrejection", (e) => errors.push(String(e.reason)));
@@ -50,10 +52,33 @@ async function allow() {
     const uw = devices.find((d) => /ultra/i.test(d.label));
     if (uw) sel.value = uw.deviceId;
     sel.disabled = $("run").disabled = false;
-    status("Выберите заднюю сверхширокую камеру, положите палец и нажмите «Запись».");
+    sel.onchange = startPreview;
+    await startPreview();
   } catch (e) {
     errors.push(`getUserMedia: ${e.name} ${e.message}`);
     status(`Камера недоступна: ${e.name}`);
+  }
+}
+
+function stopPreview() {
+  previewStream?.getTracks().forEach((t) => t.stop());
+  previewStream = null;
+  $("preview").srcObject = null;
+}
+
+async function startPreview() {
+  stopPreview();
+  try {
+    previewStream = await navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: $("cam").value }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
+    });
+    const video = $("preview");
+    video.srcObject = previewStream;
+    await video.play();
+    status("Поднесите палец к объективам: тот, на котором картинка темнеет, — нужный. Затем «Запись».");
+  } catch (e) {
+    errors.push(`preview: ${e.name} ${e.message}`);
+    status(`Предпросмотр не включился: ${e.name}`);
   }
 }
 
@@ -90,14 +115,13 @@ async function run() {
   }
   const camera = $("cam").selectedOptions[0]?.text ?? "";
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { deviceId: { exact: $("cam").value }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } },
-    });
-    const track = stream.getVideoTracks()[0];
+    if (!previewStream?.getVideoTracks()[0] || previewStream.getVideoTracks()[0].readyState !== "live") await startPreview();
+    const track = previewStream.getVideoTracks()[0];
     const preview = track.clone();
+    previewStream = null;
     const video = $("preview");
     video.srcObject = new MediaStream([preview]);
-    video.play().catch((e) => errors.push(`preview: ${e}`));
+    video.play().catch((e) => errors.push(`preview during recording: ${e}`));
     worker = new Worker("record-worker.js");
     const done = new Promise((resolve) => {
       worker.onmessage = ({ data }) => {
@@ -124,7 +148,8 @@ async function run() {
       platform_emulated: true,
       created: new Date().toISOString(),
       user_agent: navigator.userAgent,
-      config: { model_id: $("model").value, mode: "web_floating", wb_locked: out.wb_manual === "ok" },
+      config: { model_id: `web ${screenId}`, mode: "web_floating", wb_locked: out.wb_manual === "ok" },
+      screen: screenId,
       camera_label: camera,
       cameras: devices.map((d) => d.label),
       wake_lock: wake,
@@ -135,6 +160,7 @@ async function run() {
     };
     status(out.error ? `Ошибка: ${out.error}` : `Готово: ${frames.length} кадров. Нажмите «Сохранить запись».`);
     $("save").disabled = false;
+    startPreview();
   } catch (e) {
     errors.push(`${e.name}: ${e.message}`);
     status(`Ошибка: ${e.name}`);
@@ -143,7 +169,7 @@ async function run() {
 }
 
 async function save() {
-  const name = `rec-${$("model").value.replace(/\s+/g, "")}-${recording.created.replace(/[:.]/g, "-")}.json`;
+  const name = `rec-${screen.width}x${screen.height}-${recording.created.replace(/[:.]/g, "-")}.json`;
   const blob = new Blob([JSON.stringify(recording)], { type: "application/json" });
   const file = new File([blob], name, { type: "application/json" });
   if (navigator.canShare?.({ files: [file] })) {
