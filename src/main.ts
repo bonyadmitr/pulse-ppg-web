@@ -16,14 +16,7 @@ import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
 import { byId, h } from "./ui/dom";
 import { RING_START, stepRing } from "./ui/ring";
-import {
-  DOCTOR_TEXT,
-  FAILURE_SHORT,
-  HINT_TEXT,
-  QUALITY_TEXT,
-  resultView,
-  STATE_TEXT,
-} from "./ui/texts";
+import { DOCTOR_TEXT, FAILURE_SHORT, HINT_TEXT, QUALITY_TEXT, resultView, STATE_TEXT } from "./ui/texts";
 import { WaveView } from "./ui/wave";
 import type { FromWorker, ToWorker } from "./worker/protocol";
 
