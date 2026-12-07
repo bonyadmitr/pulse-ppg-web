@@ -47,6 +47,12 @@ export class Journal {
     }
   }
 
+  /** Empties the journal, also in storage (the owner's «Очистить»). */
+  clear(): void {
+    this.lines = [];
+    this.flush();
+  }
+
   all(): JournalLine[] {
     return [...this.lines];
   }

@@ -22,7 +22,7 @@ export const HINT_TEXT: Record<HintName, string> = {
   HOLD_STILL: "Не двигайте телефон и палец",
   TORCH_UNAVAILABLE: "Телефон нагрелся, вспышка выключена",
   LOW_FPS: "Камера не успевает — закройте другие приложения",
-  AMBIGUOUS: "Сигнал неоднозначный. Держите палец неподвижно",
+  AMBIGUOUS: "Уточняю ритм — продолжайте держать палец",
 };
 
 /** Failure: the reason and what to do (spec §8.4: a failure always comes with a reason and an action). */
@@ -93,6 +93,6 @@ export function resultView(r: SessionResult | null): ResultView {
   return {
     headline: "—",
     quality: "",
-    notes: [ambiguous ? `${HINT_TEXT.AMBIGUOUS}. ${FAILURE_TEXT.low_quality}` : FAILURE_TEXT[reason]],
+    notes: [ambiguous ? `Ритм не удалось уточнить. ${FAILURE_TEXT.low_quality}` : FAILURE_TEXT[reason]],
   };
 }

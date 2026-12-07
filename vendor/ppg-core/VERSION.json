@@ -1,6 +1,6 @@
 {
-  "core_version": "2.2.0",
-  "algo_version": "2.2.0",
-  "commit": "c52f0f1e1ec0",
-  "wasm_sha256": "7e74e52ae05778b6bd2018598a586b6109b433ea4719fce4fcc2fbf7544f84f4"
+  "core_version": "2.3.0",
+  "algo_version": "2.3.0",
+  "commit": "159d249800a8",
+  "wasm_sha256": "96779cf85b97e795a89d551ff2f6830d166879bfd7a977641c5e203f2e881afa"
 }

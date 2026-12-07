@@ -11,7 +11,7 @@ import { outcomeOf } from "./app/outcome";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
 import { type ReportHead, reportParts, sizeText } from "./app/report";
 import { saveBlob } from "./app/save";
-import { getRecording, listSessions, putSession } from "./app/store";
+import { clearSessions, getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
 import { byId, h } from "./ui/dom";
@@ -78,6 +78,7 @@ const ui = {
   history: byId("history"),
   exportButton: byId<HTMLButtonElement>("export"),
   exportStatus: byId("export-status"),
+  clearButton: byId<HTMLButtonElement>("clear"),
   sessionList: byId<HTMLUListElement>("session-list"),
   announce: byId("announce"),
 };
@@ -112,6 +113,8 @@ const pendingNotes: { t: string; text: string }[] = [];
 let cameraWarning = "";
 /** The worker announced a reset: its next `started` continues the measurement on screen. */
 let continuing = false;
+/** The report file is being collected: neither a second collection nor «Очистить» meanwhile. */
+let preparing = false;
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
 
@@ -143,7 +146,8 @@ function updateButtons(): void {
   ui.start.disabled = !coreReady || !prefs || busy;
   ui.again.disabled = !coreReady || !prefs || busy;
   ui.settings.disabled = busy;
-  ui.exportButton.disabled = busy;
+  ui.exportButton.disabled = busy || preparing;
+  ui.clearButton.disabled = busy || preparing;
 }
 
 function showCameraLine(): void {
@@ -529,8 +533,27 @@ function resetReport(): void {
   ui.exportStatus.textContent = "";
 }
 
+/** «Очистить журнал и замеры»: after a confirmation, the general journal and every stored measurement go, so the next
+ *  report holds only what follows. */
+async function clearData(): Promise<void> {
+  if (!window.confirm("Удалить журнал приложения и все замеры, сохранённые на этом телефоне?")) return;
+  resetReport();
+  journal.clear();
+  let status = "Журнал и замеры удалены.";
+  try {
+    await clearSessions();
+    pageNote("journal and measurements cleared");
+  } catch (e) {
+    pageNote(`journal cleared; measurements not: ${(e as Error).message}`, "error");
+    status = "Журнал удалён, замеры удалить не удалось.";
+  }
+  await renderSessions();
+  ui.exportStatus.textContent = status;
+}
+
 async function prepareReport(): Promise<void> {
-  ui.exportButton.disabled = true;
+  preparing = true;
+  updateButtons();
   ui.exportStatus.textContent = "Собираю файл…";
   try {
     const metas = await listSessions().catch((e) => {
@@ -557,7 +580,8 @@ async function prepareReport(): Promise<void> {
     ui.exportStatus.textContent = `Не получилось собрать файл: ${(e as Error).message}`;
     pageNote(`report failed: ${(e as Error).message}`, "error");
   } finally {
-    ui.exportButton.disabled = cameraOn;
+    preparing = false;
+    updateButtons();
   }
 }
 
@@ -711,6 +735,7 @@ ui.stop.onclick = () => {
   if (!cameraSent) goHome();
 };
 ui.exportButton.onclick = () => void (report ? sendReport() : prepareReport());
+ui.clearButton.onclick = () => void clearData();
 window.addEventListener("pagehide", () => journal.flush());
 journal.add("page", `page opened; ${screenId}; ${navigator.userAgent}`);
 

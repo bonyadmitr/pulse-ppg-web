@@ -28,6 +28,15 @@ describe("journal", () => {
     expect(b.at(-1)?.text).toBe(`line ${MAX + 4}`);
   });
 
+  it("clear empties it in storage too", () => {
+    const storage = memoryStorage();
+    const a = new Journal(storage);
+    a.add("page", "old");
+    a.flush();
+    a.clear();
+    expect(new Journal(storage).all()).toEqual([]);
+  });
+
   it("works in memory when storage throws", () => {
     const broken = {
       getItem: () => {

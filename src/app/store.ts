@@ -82,6 +82,15 @@ export async function putSession(id: string, rec: Recording): Promise<void> {
   await done(del);
 }
 
+/** Removes every stored session (the owner's «Очистить»). */
+export async function clearSessions(): Promise<void> {
+  const db = await open();
+  const tx = db.transaction([META, RECORDINGS], "readwrite");
+  tx.objectStore(META).clear();
+  tx.objectStore(RECORDINGS).clear();
+  await done(tx);
+}
+
 export async function getRecording(id: string): Promise<Recording | undefined> {
   const db = await open();
   return request(db.transaction(RECORDINGS).objectStore(RECORDINGS).get(id) as IDBRequest<Recording | undefined>);
