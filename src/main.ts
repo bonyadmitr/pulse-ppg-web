@@ -114,6 +114,8 @@ let resetNotice = false;
 let restarting = false;
 let cameraLabels: string[] = [];
 const pendingNotes: { t: string; text: string }[] = [];
+/** The chosen camera was not available: said in the hint line whenever the core has no hint. */
+let cameraWarning = "";
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
 
@@ -199,7 +201,7 @@ function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
   }
   showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
-  ui.hint.textContent = HINT_TEXT[u.hint];
+  ui.hint.textContent = HINT_TEXT[u.hint] || cameraWarning;
   ui.elapsed.textContent = `${elapsed.toFixed(0)} с`;
   if (Number.isFinite(u.cleanS)) showProgress(u.cleanS, u.targetS);
   if (beats > 0) {
@@ -329,6 +331,7 @@ async function startCamera(): Promise<void> {
   cameraSent = false;
   cancelled = false;
   restarting = false;
+  cameraWarning = "";
   pendingNotes.length = 0;
   pageNote("tap: measure");
   resetStage();
@@ -359,7 +362,8 @@ async function startCamera(): Promise<void> {
   pageNote(`camera opened in ${Math.round(performance.now() - t0)} ms: ${track.label}`);
   if (prefs.cameraLabel && track.label && track.label !== prefs.cameraLabel) {
     pageNote(`chosen camera "${prefs.cameraLabel}" not available`);
-    ui.hint.textContent = `Выбранная камера недоступна — снимает «${track.label}». Проверьте настройку.`;
+    cameraWarning = `Выбранная камера недоступна — снимает «${track.label}». Проверьте настройку.`;
+    ui.hint.textContent = cameraWarning;
   }
   if (cameraLabels.length === 0) {
     try {
@@ -426,8 +430,9 @@ function store(recording: Recording, id: string, shown: boolean): void {
     .then(renderSessions)
     .catch((e) => {
       const text = `Запись не сохранилась на телефоне (${(e as Error).name}) — сохраните её файлом.`;
+      pageNote(text);
       if (shown) ui.saveStatus.textContent = text;
-      else goHome(text);
+      else if (screenNow === "home") goHome(text);
     });
 }
 
