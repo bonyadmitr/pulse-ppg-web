@@ -286,9 +286,19 @@ a:focus-visible {
   letter-spacing: -0.02em;
 }
 
-.bpm.empty {
-  font-weight: 300;
-  opacity: 0.4;
+.readout.no-number .bpm,
+.readout.no-number small {
+  display: none;
+}
+
+.readout.no-number .heart {
+  height: 44px;
+  margin: 10px 0;
+}
+
+.readout.no-number .heart svg {
+  width: 40px;
+  height: 40px;
 }
 
 .readout small {
@@ -338,30 +348,110 @@ a:focus-visible {
 
 /* ----- home ----- */
 
-.dial.idle .howto {
+/* the start button fills the dial: the first thing to press */
+.start-dial {
   position: absolute;
-  inset: 20%;
+  inset: 9%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #ff5a74, var(--blood) 45%, var(--blood-deep));
+  box-shadow:
+    0 0 0 10px color-mix(in srgb, var(--blood) 14%, transparent),
+    0 18px 50px color-mix(in srgb, var(--blood) 35%, transparent);
+  color: #fff;
+  font-size: 26px;
+  font-weight: 700;
+  transition: transform 0.12s ease;
+}
+
+.start-dial:active {
+  transform: scale(0.97);
+}
+
+.start-dial:disabled {
+  opacity: 0.45;
+}
+
+/* ----- waiting for the finger: the camera in the dial and how to place the finger ----- */
+
+.dial-label {
+  min-height: 1.3em;
+  font-size: 17px;
+  font-weight: 650;
+  color: rgb(255 255 255 / 85%);
+}
+
+.howto-card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  border-radius: 20px;
+  background: var(--surface);
+  text-align: center;
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.howto {
+  width: min(78%, 280px);
+  height: auto;
 }
 
 .howto .phone {
-  fill: var(--surface);
-  stroke: var(--line);
+  fill: #2f2128;
+  stroke: #4d3842;
   stroke-width: 2;
 }
 
+.howto .module {
+  fill: #1f1418;
+}
+
 .howto .lens {
-  fill: #0e070a;
-  stroke: var(--line);
-  stroke-width: 2;
+  fill: #0b0507;
+  stroke: #4d3842;
+  stroke-width: 3;
 }
 
 .howto .flash {
   fill: var(--amber);
 }
 
+.howto .finger-edge,
 .howto .finger {
-  fill: var(--blood);
-  opacity: 0.75;
+  stroke-linecap: round;
+}
+
+.howto .finger-edge {
+  stroke: #a9604f;
+  stroke-width: 50;
+}
+
+.howto .finger {
+  stroke: #e6a089;
+  stroke-width: 46;
+}
+
+.howto .crease {
+  fill: none;
+  stroke: #c47f6c;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.howto .nail {
+  fill: #f5cfc2;
+  stroke: #c98a78;
+  stroke-width: 1.5;
+}
+
+.measure.waiting .dial {
+  width: min(100%, 34dvh, 300px);
 }
 
 .camera-line {

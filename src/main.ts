@@ -57,6 +57,8 @@ const ui = {
   measure: byId("measure"),
   stop: byId<HTMLButtonElement>("stop"),
   state: byId("state"),
+  dialLabel: byId("dial-label"),
+  howto: byId("howto"),
   liveVideo: byId<HTMLVideoElement>("live-video"),
   arc: byId("ring-arc") as unknown as SVGCircleElement,
   heart: byId("heart"),
@@ -154,6 +156,8 @@ function quietRestart(): void {
 
 function resetStage(): void {
   ui.state.textContent = STATE_TEXT.PREPARING;
+  ui.dialLabel.textContent = "Включаю камеру";
+  showWaiting(true);
   showBpm(0);
   ui.hint.textContent = "";
   ui.heart.classList.remove("on");
@@ -170,9 +174,10 @@ function showProgress(clean: number, target: number): void {
   ui.progress.setAttribute("aria-valuemax", String(target));
 }
 
+/** The number only once the core has a live pulse; before that the dial shows its label alone. */
 function showBpm(bpm: number): void {
-  ui.bpm.textContent = bpm > 0 ? String(bpm) : "—";
-  ui.bpm.classList.toggle("empty", bpm <= 0);
+  ui.bpm.textContent = bpm > 0 ? String(bpm) : "";
+  ui.bpm.parentElement?.classList.toggle("no-number", bpm <= 0);
 }
 
 /** The line under the dial: the core's state; while measuring, whether it has found the pulse. A reset (finger gone
@@ -182,9 +187,34 @@ function stateLine(u: CoreUpdate): string {
   return u.liveBpm > 0 ? STATE_TEXT.MEASURING : SEARCHING_TEXT;
 }
 
+/** The short label inside the dial (as the apps do): where the finger is, until the pulse shows. */
+function dialLabel(u: CoreUpdate): string {
+  switch (u.state) {
+    case "PREPARING":
+      return "Включаю камеру";
+    case "WAITING_FINGER":
+      return "Нет пальца";
+    case "SETTLING":
+      return "Палец на месте";
+    case "MEASURING":
+      return u.liveBpm > 0 ? "" : "Ищу пульс";
+    default:
+      return "";
+  }
+}
+
+/** Before the finger: the camera in the dial and the card with how to place it; then only the measurement. */
+function showWaiting(waiting: boolean): void {
+  ui.measure.classList.toggle("waiting", waiting);
+  ui.howto.hidden = !waiting;
+  ui.state.hidden = waiting;
+}
+
 function showUpdate(u: CoreUpdate, beats: number): void {
   if (u.state !== lastState) journal.add("state", u.state);
   lastState = u.state;
+  showWaiting(u.state === "PREPARING" || u.state === "WAITING_FINGER");
+  ui.dialLabel.textContent = dialLabel(u);
   const text = stateLine(u);
   if (text !== ui.state.textContent) {
     ui.state.textContent = text;

@@ -27,21 +27,19 @@
 
   <section id="home" class="screen home" hidden aria-labelledby="home-title">
     <header class="top"><h1 id="home-title">Пульс</h1></header>
-    <div class="dial idle" aria-hidden="true">
-      <svg class="ring" viewBox="0 0 200 200"><circle class="track" cx="100" cy="100" r="94"/></svg>
-      <svg class="howto" viewBox="0 0 120 120">
-        <rect x="14" y="8" width="92" height="104" rx="24" class="phone"/>
-        <circle cx="44" cy="38" r="16" class="lens"/>
-        <circle cx="44" cy="76" r="16" class="lens"/>
-        <circle cx="80" cy="38" r="6" class="flash"/>
-        <ellipse cx="60" cy="50" rx="32" ry="28" class="finger"/>
-      </svg>
+    <div class="dial idle">
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true"><circle class="track" cx="100" cy="100" r="94"/></svg>
+      <button id="start" type="button" class="start-dial" disabled>
+        <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.5 1.1 4.3 2.4.8-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z" fill="currentColor"/></svg>
+        <span>Измерить</span>
+      </button>
     </div>
-    <p class="lead">Закройте подушечкой пальца камеру и вспышку — слегка, не давя.</p>
-    <p class="fine">Рука лежит на столе, телефон и палец неподвижны. Замер идёт около 25 секунд и начнётся сам, когда
-      палец ляжет на камеру.</p>
+    <p class="lead">Пульс по камере телефона</p>
+    <p class="fine">Вспышка просвечивает палец, а камера видит, как с каждым ударом сердца меняется кровенаполнение.
+      Это фотоплетизмография — тот же принцип, что в медицинских пульсоксиметрах.</p>
+    <p class="fine">Нажмите «Измерить» и положите палец на камеру и вспышку — замер начнётся сам и займёт около 25
+      секунд.</p>
     <p id="home-error" class="error" role="alert" hidden></p>
-    <button id="start" type="button" class="primary big" disabled>Измерить</button>
     <p class="fine camera-line"><span id="camera-line"></span> <button id="settings" type="button" class="link">Изменить</button></p>
   </section>
 
@@ -57,6 +55,7 @@
         <circle id="ring-arc" class="arc" cx="100" cy="100" r="94" pathLength="100"/>
       </svg>
       <div class="readout">
+        <span id="dial-label" class="dial-label">Включаю камеру</span>
         <span id="heart" class="heart" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.5 1.1 4.3 2.4.8-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z" fill="currentColor"/></svg>
         </span>
@@ -64,6 +63,30 @@
         <small>уд/мин</small>
         <canvas id="wave" class="wave" aria-hidden="true"></canvas>
       </div>
+    </div>
+    <div id="howto" class="howto-card">
+      <svg class="howto" viewBox="0 0 200 150" aria-hidden="true">
+        <defs>
+          <radialGradient id="torch-glow">
+            <stop offset="0" stop-color="#ff3b5c" stop-opacity="0.75"/>
+            <stop offset="1" stop-color="#ff3b5c" stop-opacity="0"/>
+          </radialGradient>
+          <clipPath id="howto-clip"><rect width="200" height="150"/></clipPath>
+        </defs>
+        <g clip-path="url(#howto-clip)">
+          <rect x="40" y="10" width="120" height="200" rx="26" class="phone"/>
+          <rect x="52" y="22" width="60" height="62" rx="16" class="module"/>
+          <circle cx="70" cy="40" r="12" class="lens"/>
+          <circle cx="70" cy="66" r="12" class="lens"/>
+          <circle cx="96" cy="36" r="5" class="flash"/>
+          <circle cx="80" cy="40" r="38" fill="url(#torch-glow)"/>
+          <line x1="80" y1="40" x2="196" y2="200" class="finger-edge"/>
+          <line x1="80" y1="40" x2="196" y2="200" class="finger"/>
+          <path d="M104 84 q10 -4 18 -12" class="crease"/>
+          <ellipse cx="89" cy="52" rx="11" ry="14" transform="rotate(-36 89 52)" class="nail"/>
+        </g>
+      </svg>
+      <p>Слегка накройте подушечкой пальца камеру и вспышку, не давите</p>
     </div>
     <p id="state" class="state-line">Включаю камеру</p>
     <p id="hint" class="hint-line"></p>

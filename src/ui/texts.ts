@@ -39,7 +39,7 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
 };
 
 /** Measuring, but the core has no pulse yet (no live number). */
-export const SEARCHING_TEXT = "Ищу пульс — держите палец неподвижно, не давите";
+export const SEARCHING_TEXT = "Держите палец неподвижно, не давите";
 /** A failed measurement in the list of previous ones. */
 export const FAILURE_SHORT: Record<FailureReason, string> = {
   interrupted: "прерван",
