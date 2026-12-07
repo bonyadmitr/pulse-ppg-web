@@ -1,24 +1,17 @@
-// The camera in the worker (design §4.3, A6, D23): one transferred track, read through MediaStreamTrackProcessor
-// until the page stops it, and on it measurements one after another, each a fresh core session. Between them the
-// camera waits for the finger without any tap:
-//   session  — frames go into the core (torch on, white balance, the torch kept on, the torch limit);
-//   arming   — after a result: torch on, waits until the finger has left (the core's colour rule), then starts the
-//              next session, whose core waits for the finger; ARM_MAX_S without that → dormant;
-//   dormant  — after 20 s without a finger: torch off, starts when the lens was seen uncovered and is then covered;
-//              `startNow` (a tap) starts at once from either.
-// A measurement the core resets (finger gone > 2 s: MEASURING → WAITING_FINGER) ends there and a new session starts
-// at once with its own budget: the rest of the old 45 s budget rarely reaches 18 s of clean signal.
-// The watchdog (no frame 1 s), a stop or a torch that cannot work end the camera. The host (worker.ts) gives the
-// core and the frame reader, so the safety logic runs in tests with a fake track and fake timers.
+// One measurement on one camera (design §4.3, A6, D30): the page opens the camera on a tap and transfers the track;
+// the worker reads it through MediaStreamTrackProcessor into a core session (torch on, white balance, the torch kept
+// on, the torch limit) and ends the camera — torch off, track stopped — as soon as the session ends. A measurement the
+// core resets (finger gone > 2 s: MEASURING → WAITING_FINGER) is followed at once by a new session on the same camera
+// with its own budget: the rest of the old 45 s budget rarely reaches 18 s of clean signal (D29). The watchdog (no
+// frame 1 s), a stop or a broken frame end the camera too. The host (worker.ts) gives the core and the frame reader,
+// so the safety logic runs in tests with a fake track and fake timers.
 
-import type { SessionResult } from "../core/codes";
-import { type Contact, contact, coveredWithoutTorch, fingerLike } from "../platform/contact";
 import { DropCounter } from "../platform/drops";
 import { type FrameDesc, gridFeatures, isSupportedFormat, yuvConversion } from "../platform/features";
 import type { SessionConfig } from "../session/recording";
 import type { SessionEnd } from "../session/runner";
 import type { LiveSession } from "./live-session";
-import type { FromWorker, StopReason, WatchMode } from "./protocol";
+import type { FromWorker, LogKind, StopReason } from "./protocol";
 
 export const WATCHDOG_S = 1;
 /** No first frame this long after start: the camera does not deliver. */
@@ -33,38 +26,21 @@ export const TORCH_GIVE_UP_S = 3;
 /** A finished camera does not wait longer for the torch-off constraint (the track stop follows). */
 export const TORCH_OFF_WAIT_MS = 500;
 export const WATCH_TICK_MS = 250;
-/** After a result the torch stays on at most this long waiting for the finger to leave. */
-export const ARM_MAX_S = 10;
-/** Finger gone (arming) this long of frame time before the next session starts: the core's debounce. */
-export const FINGER_GONE_S = 0.3;
-/** Lens uncovered, then covered (dormant) this long of frame time. */
-export const COVER_HOLD_S = 0.5;
-const GRID_S = 0.2;
-
-/** Failures after which the camera keeps watching for the next finger; others (torch, interruption) end it. */
-const WATCH_AFTER: ReadonlySet<string> = new Set(["low_quality", "no_pulse", "partial_cover", "motion", "low_fps"]);
+/** Wall-clock gaps between frames longer than this go into the journal (debugging stalls). */
+export const FRAME_GAP_LOG_MS = 150;
 
 export interface CameraControl {
   stop(reason: StopReason): void;
-  /** A tap: start a measurement now (no effect while one runs). */
-  startNow(): void;
+  /** A note from the page (visibility, wake lock, taps) for the journal of the recording. */
+  note(kind: LogKind, text: string): void;
 }
 
 export interface CameraHost {
   post(m: FromWorker): void;
   newSession(config: SessionConfig): { core: { free(): void }; session: LiveSession };
   openReader(track: MediaStreamTrack): ReadableStreamDefaultReader<VideoFrame>;
-  /** The camera's controls (null when it has ended) and its running session (null between sessions). */
+  /** The camera's controls (null when it has ended) and its running session (null before the first frame). */
   setControl(control: CameraControl | null, session: LiveSession | null): void;
-}
-
-/** What follows a session: watching with the torch on (finger must leave first), watching dark, or the end. */
-export function nextAfter(result: SessionResult | null): WatchMode | "end" {
-  if (!result) return "end";
-  if (result.status === "completed") return "arming";
-  const reason = result.failure_reason ?? "";
-  if (reason === "no_finger") return "dormant";
-  return WATCH_AFTER.has(reason) ? "arming" : "end";
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -94,9 +70,9 @@ function frameDesc(frame: VideoFrame): FrameDesc {
 
 interface Current {
   core: { free(): void };
+  session: LiveSession;
   /** Dropped frames counted from this session's first frame (design §4.4: platform state per measurement). */
   drops: DropCounter;
-  session: LiveSession;
   info: Record<string, unknown>;
   firstFrameWall: number | null;
   lastTorchCheck: number;
@@ -106,17 +82,6 @@ interface Current {
   measured: boolean;
 }
 
-/** Waiting between sessions: since when (frame time) and the cover history of dormant. */
-interface Watch {
-  mode: WatchMode;
-  sinceT: number | null;
-  /** Arming: finger absent since; dormant: covered since. */
-  holdSince: number | null;
-  /** Dormant: the lens was seen uncovered for COVER_HOLD_S. */
-  uncovered: boolean;
-  uncoveredSince: number | null;
-}
-
 export async function runCamera(
   host: CameraHost,
   track: MediaStreamTrack,
@@ -124,12 +89,14 @@ export async function runCamera(
   meta: Record<string, unknown>,
 ): Promise<void> {
   let earlyStop: StopReason | null = null;
+  /** Journal entries that arrive before the first session: every session's journal starts with them. */
+  const cameraNotes: { kind: LogKind; text: string }[] = [];
   host.setControl(
     {
       stop: (reason) => {
         earlyStop = reason;
       },
-      startNow: () => {},
+      note: (kind, text) => cameraNotes.push({ kind, text }),
     },
     null,
   );
@@ -143,41 +110,37 @@ export async function runCamera(
   const hasTorch = caps.torch === true;
 
   let cur: Current | null = null;
-  let watch: Watch | null = null;
-  let wantSession = true;
-  /** A session is being set up (torch constraint pending): taps meanwhile change nothing. */
-  let starting = false;
-  /** Camera-level notes (frame format...) that every session's recording gets at its start. */
-  const cameraNotes: string[] = [];
   let ended = false;
+  /** A session is being set up (torch constraint pending). */
+  let starting = false;
   let torchKept = false;
   let torchResult = hasTorch ? "not set" : "absent";
   const startWall = performance.now();
   let lastFrameWall: number | null = null;
-  let lastGridT = Number.NEGATIVE_INFINITY;
   let reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
 
-  const note = (text: string, camera = false) => {
-    if (camera) cameraNotes.push(text);
-    if (cur) cur.session.note("platform", text);
-    else host.post({ type: "log", entry: { t: null, kind: "platform", text } });
+  const note = (text: string, kind: LogKind = "platform", camera = false) => {
+    if (camera) cameraNotes.push({ kind, text });
+    if (cur) cur.session.note(kind, text);
+    else host.post({ type: "log", entry: { t: null, kind, text } });
   };
+  note(
+    `camera: ${String(meta.camera_label ?? "?")}; white balance manual: ${wb}; torch capability: ${hasTorch}`,
+    "platform",
+    true,
+  );
 
   const setTorch = async (on: boolean, why: string): Promise<void> => {
     if (!hasTorch || torchKept === on) return;
     torchKept = on;
+    const t0 = performance.now();
     const r = await apply(track, { torch: on });
     if (on) torchResult = r;
-    note(`torch ${on ? "on" : "off"} (${why}): ${r}`);
+    note(`torch ${on ? "on" : "off"} (${why}): ${r}, ${Math.round(performance.now() - t0)} ms`);
   };
 
-  const enterWatch = (mode: WatchMode) => {
-    watch = { mode, sinceT: null, holdSince: null, uncovered: false, uncoveredSince: null };
-    host.post({ type: "watch", mode });
-  };
-
-  /** Ends the running session (idempotent) and returns its end; the caller decides what follows. */
+  /** Ends the running session (idempotent) and returns its end. */
   const endSession = async (why: string): Promise<SessionEnd | null> => {
     const s = cur;
     if (!s || s.ending) return null;
@@ -217,24 +180,12 @@ export async function runCamera(
     host.post({ type: "camera-end", reason: why });
   };
 
-  const afterSession = async (end: SessionEnd | null): Promise<void> => {
-    const next = nextAfter(end?.result ?? null);
-    if (next === "end") {
-      await shutdown(`session ended (${end?.result?.failure_reason ?? "no result"})`);
-      return;
-    }
-    if (next === "dormant") void setTorch(false, "no finger");
-    enterWatch(next);
-  };
-
   const beginSession = async (): Promise<void> => {
     starting = true;
-    watch = null;
     try {
       if (hasTorch) await setTorch(true, "session");
     } finally {
       starting = false;
-      wantSession = false;
     }
     if (ended) return;
     const { core, session } = host.newSession({ ...config, wb_locked: wb === "ok" });
@@ -259,37 +210,9 @@ export async function runCamera(
     };
     host.setControl(control, session);
     host.post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
-    for (const text of cameraNotes) session.note("platform", text, null);
-    session.note("platform", `white balance manual: ${wb}; torch: ${torchResult}`, null);
+    for (const n of cameraNotes) session.note(n.kind, n.text, null);
+    session.note("platform", `session start; torch: ${torchResult}`, null);
     if (torchResult !== "ok") session.runner.event("TORCH_UNAVAILABLE");
-  };
-
-  /** Between sessions: decides from the frame's contact when the next session starts. */
-  const watchFrame = async (tS: number, c: Contact): Promise<void> => {
-    const w = watch;
-    if (!w) return;
-    w.sinceT ??= tS;
-    if (w.mode === "arming") {
-      if (fingerLike(c)) w.holdSince = null;
-      else w.holdSince ??= tS;
-      if (w.holdSince !== null && tS - w.holdSince >= FINGER_GONE_S) {
-        await beginSession();
-      } else if (tS - w.sinceT >= ARM_MAX_S) {
-        void setTorch(false, "finger stays");
-        enterWatch("dormant");
-      }
-      return;
-    }
-    if (tS - w.sinceT < COVER_HOLD_S) return; // the frame settles after the torch went off
-    if (coveredWithoutTorch(c)) {
-      w.uncoveredSince = null;
-      w.holdSince ??= tS;
-      if (w.uncovered && tS - w.holdSince >= COVER_HOLD_S) await beginSession();
-    } else {
-      w.holdSince = null;
-      w.uncoveredSince ??= tS;
-      if (tS - w.uncoveredSince >= COVER_HOLD_S) w.uncovered = true;
-    }
   };
 
   const keepTorch = async (s: Current, now: number) => {
@@ -314,18 +237,19 @@ export async function runCamera(
 
   const control: CameraControl = {
     stop: (reason) => void shutdown(reason === "hidden" ? "page hidden" : "stopped by user"),
-    startNow: () => {
-      if (!cur && !starting) wantSession = true;
-    },
+    note: (kind, text) => note(text, kind),
   };
   host.setControl(control, null);
   if (earlyStop) control.stop(earlyStop);
   if (ended) return;
+  for (const type of ["mute", "unmute", "ended"]) {
+    track.addEventListener?.(type, () => note(`track ${type}; readyState ${track.readyState}`));
+  }
 
   timer = setInterval(() => {
     const now = performance.now();
     if (lastFrameWall === null && now - startWall > FIRST_FRAME_S * 1000) {
-      note("camera delivered no frame");
+      note("camera delivered no frame", "error");
       void shutdown("no frames");
     } else if (lastFrameWall !== null && now - lastFrameWall > (starting ? TORCH_GIVE_UP_S : WATCHDOG_S) * 1000) {
       // While the torch constraint is pending the frame loop waits for it: no frame is no camera fault yet.
@@ -343,6 +267,7 @@ export async function runCamera(
     let buf = new Uint8Array(0);
     let desc: FrameDesc | null = null;
     let info: Record<string, unknown> = {};
+    let why = "camera stream ended";
     while (!ended) {
       const { value: frame, done } = await reader.read();
       if (done || !frame) break;
@@ -365,7 +290,7 @@ export async function runCamera(
               conversion: { matrix: conv.matrix, full_range: conv.fullRange, assumed: conv.assumed },
             },
           };
-          note(`frame ${d.format} ${d.width}x${d.height} ${d.matrix ?? "?"} full=${d.fullRange}`, true);
+          note(`frame ${d.format} ${d.width}x${d.height} ${d.matrix ?? "?"} full=${d.fullRange}`, "platform", true);
         }
         const size = frame.allocationSize();
         if (buf.length < size) buf = new Uint8Array(size);
@@ -375,46 +300,43 @@ export async function runCamera(
         frame.close();
       }
       if (ended) break;
-      lastFrameWall = performance.now();
-      if (!cur && wantSession) await beginSession();
+      const wall = performance.now();
+      if (lastFrameWall !== null && wall - lastFrameWall > FRAME_GAP_LOG_MS) {
+        note(`frame gap ${Math.round(wall - lastFrameWall)} ms (wall clock)`);
+      }
+      lastFrameWall = wall;
+      if (!cur) await beginSession();
       const s = cur as Current | null;
-      if (s?.session.runner.ended) {
+      if (!s || s.ending) continue;
+      const runner = s.session.runner;
+      if (runner.ended) {
         // ended before this frame (an event: torch unavailable at start)
-        const end = await endSession("session ended");
-        if (!ended) await afterSession(end);
-        continue;
+        why = "session ended";
+        break;
       }
-      if (s && !s.ending) {
-        Object.assign(s.info, info);
-        s.firstFrameWall ??= lastFrameWall;
-        const runner = s.session.runner;
-        const u = s.session.frame(
-          { tS, grid, dropped: s.drops.push(tS), accel: Number.NaN, torch: torchOn(track) ? 1 : 0, lensId: 0 },
-          lastFrameWall - t0,
-        );
-        s.measured ||= u.state === "MEASURING";
-        if (runner.ended) {
-          const end = await endSession("session ended");
-          if (!ended) await afterSession(end);
-        } else if (s.measured && u.state === "WAITING_FINGER") {
-          s.info.restart = "finger gone > 2 s";
-          host.post({ type: "restart" });
-          await endSession("finger gone > 2 s: a new attempt");
-          if (!ended) await beginSession();
-        } else if (u.command.type === "TORCH_OFF") {
-          void setTorch(false, "core command");
-        }
-        continue;
+      Object.assign(s.info, info);
+      s.firstFrameWall ??= lastFrameWall;
+      const u = s.session.frame(
+        { tS, grid, dropped: s.drops.push(tS), accel: Number.NaN, torch: torchOn(track) ? 1 : 0, lensId: 0 },
+        lastFrameWall - t0,
+      );
+      s.measured ||= u.state === "MEASURING";
+      if (runner.ended) {
+        why = "session ended";
+        break;
       }
-      if (tS - lastGridT >= GRID_S) {
-        lastGridT = tS;
-        host.post({ type: "grid", grid: Array.from(grid.subarray(0, 48)) });
+      if (s.measured && u.state === "WAITING_FINGER") {
+        s.info.restart = "finger gone > 2 s";
+        host.post({ type: "restart" });
+        await endSession("finger gone > 2 s: a new attempt");
+        if (!ended) await beginSession();
+      } else if (u.command.type === "TORCH_OFF") {
+        void setTorch(false, "core command");
       }
-      await watchFrame(tS, contact(grid));
     }
-    await shutdown("camera stream ended");
+    await shutdown(why);
   } catch (e) {
-    note(`${(e as Error).name}: ${(e as Error).message}`);
+    note(`${(e as Error).name}: ${(e as Error).message}`, "error");
     await shutdown("error");
   }
 }

@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionConfig } from "../session/recording";
 import { type CoreApi, SessionRunner } from "../session/runner";
-import { ARM_MAX_S, type CameraControl, type CameraHost, nextAfter, runCamera, TORCH_MAX_S } from "./camera-session";
+import { type CameraControl, type CameraHost, runCamera, TORCH_MAX_S } from "./camera-session";
 import { LiveSession } from "./live-session";
 import type { FromWorker } from "./protocol";
 
@@ -14,8 +14,6 @@ const SIDE = 16;
 
 type Rgb = [number, number, number];
 const FINGER: Rgb = [200, 25, 20];
-const ROOM: Rgb = [120, 120, 120];
-const DARK: Rgb = [5, 3, 3];
 
 /** Ends of the fake core's sessions, in order: after that many frames, with that result; missing = never ends.
  *  `reset`: MEASURING from frame `frames / 2`, back to WAITING_FINGER at `frames` (the core's reset). */
@@ -240,115 +238,16 @@ describe("camera safety (A6)", () => {
   });
 });
 
-describe("measurements without taps (D23)", () => {
-  it("after a result the torch stays on and the next session waits until the finger has left", async () => {
-    const s = start(Number.POSITIVE_INFINITY, {
-      plan: [
-        { frames: 60, reason: null },
-        { frames: 30, reason: null },
-      ],
-    });
-    await s.advance(3);
-    expect(s.of("done")).toHaveLength(1);
-    expect(s.of("watch").map((m) => m.mode)).toEqual(["arming"]);
-    expect(s.settings.torch).toBe(true);
-    await s.advance(3);
-    expect(s.sessions()).toBe(1); // the finger is still on
-    s.scene.rgb = ROOM;
-    await s.advance(0.5);
-    expect(s.sessions()).toBe(2);
-    expect(s.of("started")).toHaveLength(2);
-    s.scene.rgb = FINGER;
-    await s.advance(1.5);
-    expect(s.of("done")).toHaveLength(2);
-    expect(s.recording(1).input.frames.length).toBeGreaterThanOrEqual(30);
-    s.control()?.stop("user");
-    await s.advance(1);
-    await s.running;
-  });
-
-  it("a finger left on after a result: the torch goes off after ARM_MAX_S and the camera waits dark", async () => {
+describe("one measurement per camera (D29, D30)", () => {
+  it("after a result the torch goes off and the camera ends at once", async () => {
     const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: null }] });
-    await s.advance(1.5 + ARM_MAX_S + 0.5);
-    expect(s.of("watch").map((m) => m.mode)).toEqual(["arming", "dormant"]);
-    expect(s.settings.torch).toBe(false);
-    expect(s.sessions()).toBe(1);
-    s.control()?.stop("user");
-    await s.advance(1);
-    await s.running;
-  });
-
-  it("no finger: dark, then a cover after the lens was seen uncovered starts a session with the torch", async () => {
-    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: "no_finger" }, {}] as Plan });
-    s.scene.rgb = DARK;
     await s.advance(2);
-    expect(s.of("watch").map((m) => m.mode)).toEqual(["dormant"]);
-    expect(s.settings.torch).toBe(false);
-    await s.advance(3);
-    expect(s.sessions()).toBe(1); // dark from the start (phone on a table, dark room): no torch blinking
-    s.scene.rgb = ROOM;
-    await s.advance(1);
-    expect(s.sessions()).toBe(1);
-    s.scene.rgb = DARK;
-    await s.advance(1);
-    expect(s.sessions()).toBe(2);
-    expect(s.settings.torch).toBe(true);
-    s.control()?.stop("user");
-    await s.advance(1);
     await s.running;
+    expect(s.of("done")).toHaveLength(1);
+    expect(s.of("camera-end")).toHaveLength(1);
     expect(s.lastTorch()).toBe(false);
-  });
-
-  it("a tap starts a session at once while waiting dark", async () => {
-    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: "no_finger" }] });
-    s.scene.rgb = DARK;
-    await s.advance(3);
+    expect(s.trackStop).toHaveBeenCalled();
     expect(s.sessions()).toBe(1);
-    s.control()?.startNow();
-    await s.advance(0.2);
-    expect(s.sessions()).toBe(2);
-    expect(s.settings.torch).toBe(true);
-    s.control()?.stop("user");
-    await s.advance(1);
-    await s.running;
-  });
-
-  it("a double tap starts one session; when it ends without a finger the camera stays dark", async () => {
-    const s = start(Number.POSITIVE_INFINITY, {
-      plan: [
-        { frames: 30, reason: "no_finger" },
-        { frames: 30, reason: "no_finger" },
-      ],
-    });
-    s.scene.rgb = DARK;
-    await s.advance(3);
-    s.state.delayMs = 300; // the torch constraint takes a while: a second tap lands while it is pending
-    s.control()?.startNow();
-    await s.advance(0.15);
-    s.control()?.startNow();
-    await s.advance(2);
-    expect(s.sessions()).toBe(2);
-    expect(s.of("done")).toHaveLength(2);
-    await s.advance(5);
-    expect(s.sessions()).toBe(2);
-    expect(s.settings.torch).toBe(false);
-    s.control()?.stop("user");
-    await s.advance(1);
-    await s.running;
-  });
-
-  it("a slow torch-on is no watchdog: the session starts, the camera stays", async () => {
-    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: "no_finger" }] });
-    s.scene.rgb = DARK;
-    await s.advance(3);
-    s.state.delayMs = 1500; // the frame loop waits this long for the torch constraint
-    s.control()?.startNow();
-    await s.advance(3);
-    expect(s.of("camera-end")).toHaveLength(0);
-    expect(s.sessions()).toBe(2);
-    s.control()?.stop("user");
-    await s.advance(3);
-    await s.running;
   });
 
   it("a core reset (finger gone > 2 s) ends the attempt and starts a new session with its own budget", async () => {
@@ -364,15 +263,30 @@ describe("measurements without taps (D23)", () => {
     s.control()?.stop("user");
     await s.advance(1);
     await s.running;
+    expect(s.lastTorch()).toBe(false);
   });
 
-  it("which result keeps the camera watching", () => {
-    const r = (status: string, failure_reason: string | null) => ({ status, failure_reason }) as never;
-    expect(nextAfter(r("completed", null))).toBe("arming");
-    expect(nextAfter(r("failed", "low_quality"))).toBe("arming");
-    expect(nextAfter(r("failed", "no_finger"))).toBe("dormant");
-    expect(nextAfter(r("failed", "torch_unavailable"))).toBe("end");
-    expect(nextAfter(r("failed", "interrupted"))).toBe("end");
-    expect(nextAfter(null)).toBe("end");
+  it("a slow torch-on for the new attempt is no watchdog", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 60, reason: null, reset: true }] });
+    await s.advance(1);
+    s.state.delayMs = 1500; // the frame loop waits this long for the torch constraint of the new session
+    s.settings.torch = false;
+    await s.advance(4);
+    expect(s.of("camera-end")).toHaveLength(0);
+    expect(s.sessions()).toBe(2);
+    s.control()?.stop("user");
+    await s.advance(3);
+    await s.running;
+  });
+
+  it("page notes go into the journal of the recording", async () => {
+    const s = start(Number.POSITIVE_INFINITY, { plan: [{ frames: 30, reason: null }] });
+    s.control()?.note("page", "tap: start");
+    await s.advance(0.5);
+    s.control()?.note("page", "visibility: visible");
+    await s.advance(2);
+    await s.running;
+    const page = (s.recording().platform_log as { kind: string; text: string }[]).filter((e) => e.kind === "page");
+    expect(page.map((e) => e.text)).toEqual(["tap: start", "visibility: visible"]);
   });
 });

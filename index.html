@@ -3,120 +3,115 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
-<title>PulseCameraPPG</title>
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1a1015">
+<title>Пульс камерой</title>
 </head>
 <body>
-<header class="bar">
-  <h1>Пульс камерой <span class="tag">тест</span></h1>
-  <button id="debug-toggle" class="ghost" type="button" aria-expanded="false" aria-controls="debug">Отладка</button>
-</header>
-
 <main>
-  <p class="notice">Не медицинское изделие. Пороги не откалиброваны для веба. Сессии записываются на этом телефоне и
-    уходят с него только по кнопке «Сохранить».</p>
   <p id="fatal" class="error" role="alert" hidden></p>
 
-  <section id="setup" class="card" hidden aria-labelledby="setup-title">
-    <h2 id="setup-title">Настройка</h2>
-    <p>Один раз: разрешите камеру и выберите камеру для замера.</p>
+  <section id="setup" class="screen setup" hidden aria-labelledby="setup-title">
+    <header class="top"><h1 id="setup-title">Настройка</h1></header>
+    <p>Один раз: разрешите камеру и выберите объектив для замера.</p>
     <button id="allow" type="button" class="primary">Разрешить камеру</button>
-    <div class="fields">
-      <label>Камера <select id="camera" disabled></select></label>
-    </div>
+    <label class="field">Камера <select id="camera" disabled></select></label>
     <div class="preview-row">
       <video id="setup-video" class="preview" muted playsinline></video>
-      <p class="hint">Поднесите палец к объективам по очереди: нужный — тот, на котором картинка слева темнеет.
-        На iPhone 12 и 16 — сверхширокий (Ultra Wide).</p>
+      <p class="fine">Поднесите палец к объективам по очереди: нужный — тот, на котором картинка темнеет. На iPhone 12
+        и 16 — сверхширокий (Ultra Wide).</p>
     </div>
     <button id="setup-done" type="button" class="primary" disabled>Готово</button>
     <p id="setup-error" class="error" role="alert" hidden></p>
   </section>
 
-  <section id="measure" aria-labelledby="state">
-    <div class="card stage">
-      <div class="state-row">
-        <span id="state" class="state">Готов к замеру</span>
+  <section id="home" class="screen home" hidden aria-labelledby="home-title">
+    <header class="top"><h1 id="home-title">Пульс <span class="tag">тест</span></h1></header>
+    <div class="dial idle" aria-hidden="true">
+      <svg class="ring" viewBox="0 0 200 200"><circle class="track" cx="100" cy="100" r="94"/></svg>
+      <svg class="howto" viewBox="0 0 120 120">
+        <rect x="14" y="8" width="92" height="104" rx="24" class="phone"/>
+        <circle cx="44" cy="38" r="16" class="lens"/>
+        <circle cx="44" cy="76" r="16" class="lens"/>
+        <circle cx="80" cy="38" r="6" class="flash"/>
+        <ellipse cx="60" cy="50" rx="32" ry="28" class="finger"/>
+      </svg>
+    </div>
+    <p class="lead">Закройте подушечкой пальца камеру и вспышку — слегка, не давя.</p>
+    <p class="fine">Рука лежит на столе, телефон и палец неподвижны. Замер идёт около 25 секунд и начнётся сам, когда
+      палец ляжет на камеру.</p>
+    <p id="home-error" class="error" role="alert" hidden></p>
+    <button id="start" type="button" class="primary big" disabled>Измерить</button>
+    <p class="fine camera-line"><span id="camera-line"></span> <button id="settings" type="button" class="link">Изменить</button></p>
+  </section>
+
+  <section id="measure" class="screen measure" hidden aria-labelledby="state">
+    <header class="top">
+      <button id="stop" type="button" class="link">Отмена</button>
+      <span id="state" class="title">Замер</span>
+      <span id="elapsed" class="elapsed"></span>
+    </header>
+    <div class="dial">
+      <div class="lens-view"><video id="live-video" muted playsinline></video></div>
+      <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="track" cx="100" cy="100" r="94"/>
+        <circle id="ring-arc" class="arc" cx="100" cy="100" r="94" pathLength="100"/>
+      </svg>
+      <div class="readout">
         <span id="heart" class="heart" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.5 1.1 4.3 2.4.8-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z" fill="currentColor"/></svg>
         </span>
-      </div>
-      <div class="bpm" aria-live="off"><span id="bpm">—</span><small>уд/мин</small></div>
-      <div class="progress" role="progressbar" aria-label="Чистое время" aria-valuemin="0" aria-valuemax="18" aria-valuenow="0" id="progress">
-        <div id="progress-bar"></div>
-      </div>
-      <div class="progress-label"><span id="clean">0,0 / 18 с чистого сигнала</span><span id="elapsed"></span></div>
-      <canvas id="wave" class="wave" aria-hidden="true"></canvas>
-      <p id="hint" class="hint-line"></p>
-    </div>
-
-    <div id="instruction" class="card instruction">
-      <svg viewBox="0 0 120 120" width="96" height="96" aria-hidden="true">
-        <rect x="8" y="8" width="104" height="104" rx="26" class="phone"/>
-        <circle cx="40" cy="40" r="17" class="lens"/>
-        <circle cx="40" cy="80" r="17" class="lens"/>
-        <circle cx="84" cy="40" r="7" class="flash"/>
-        <ellipse cx="60" cy="52" rx="34" ry="30" class="finger"/>
-      </svg>
-      <div>
-        <p><b>Закройте подушечкой пальца объектив и вспышку</b> — слегка, не давя. Объектив — выбранный в настройке.</p>
-        <p class="hint">Замер начнётся сам, когда палец ляжет на камеру. Рука лежит на столе, телефон и палец неподвижны. Замер — до 18 с чистого сигнала.</p>
+        <span id="bpm" class="bpm">—</span>
+        <small>уд/мин</small>
+        <canvas id="wave" class="wave" aria-hidden="true"></canvas>
       </div>
     </div>
-
-    <div id="live-view" class="card live-view" hidden>
-      <video id="live-video" class="preview" muted playsinline></video>
-      <div class="grid-box">
-        <div id="live-grid" class="grid" aria-label="Сетка 4×4, которую видит ядро"></div>
-        <p class="hint">Сетка 4×4 — что видит ядро. Палец лежит хорошо, когда все квадраты ровно красные.</p>
-      </div>
+    <div class="progress" role="progressbar" aria-label="Чистый сигнал" aria-valuemin="0" aria-valuemax="18" aria-valuenow="0" id="progress">
+      <span id="clean">0 из 18 с чистого сигнала</span>
     </div>
-
-    <div class="actions">
-      <button id="start" type="button" class="primary big" disabled>Старт</button>
-      <button id="stop" type="button" class="big" hidden>Стоп</button>
-    </div>
-
-    <section id="result" class="card result" hidden aria-labelledby="result-title">
-      <h2 id="result-title" class="sr-only">Итог</h2>
-      <div class="result-main"><span id="r-bpm">—</span><small id="r-unit">уд/мин</small></div>
-      <p id="r-quality" class="r-quality"></p>
-      <div id="r-notes"></div>
-      <p class="doctor" id="r-doctor"></p>
-      <details class="reference">
-        <summary>Сверка с часами (необязательно)</summary>
-        <div class="fields">
-          <label>Часы в начале, уд/мин <input id="ref-start" type="number" inputmode="numeric" min="30" max="230"></label>
-          <label>Часы в конце, уд/мин <input id="ref-end" type="number" inputmode="numeric" min="30" max="230"></label>
-          <label>Условие <select id="ref-cond"><option>покой</option><option>после нагрузки</option><option>другое</option></select></label>
-        </div>
-      </details>
-      <div class="actions">
-        <button id="save" type="button" class="primary">Сохранить запись</button>
-        <button id="again" type="button">Ещё раз</button>
-      </div>
-      <p id="save-status" class="hint" role="status"></p>
-    </section>
-
-    <p class="camera-line"><span id="camera-line"></span> <button id="settings" type="button" class="link">Изменить</button></p>
+    <p id="hint" class="hint-line" aria-live="polite"></p>
   </section>
 
-  <section id="sessions" class="card" aria-labelledby="sessions-title">
-    <h2 id="sessions-title">Записи на этом телефоне</h2>
-    <p class="hint">Последние 10 замеров (проигрывания не хранятся). Safari может их стереть — нужную запись сохраните сразу.</p>
-    <ul id="session-list" class="session-list"></ul>
-    <details>
-      <summary>Проиграть файл записи</summary>
-      <p class="hint">Запись с телефона или эталон проходит через ядро в этом же интерфейсе, без камеры.</p>
+  <section id="result" class="screen result" hidden aria-labelledby="result-title">
+    <header class="top"><h1 id="result-title">Итог</h1></header>
+    <div class="result-main"><span id="r-bpm">—</span><small id="r-unit">уд/мин</small></div>
+    <p id="r-quality" class="r-quality"></p>
+    <div id="r-notes" class="r-notes"></div>
+    <button id="again" type="button" class="primary big">Измерить снова</button>
+    <details class="reference">
+      <summary>Сверка с часами</summary>
       <div class="fields">
-        <label>Файл <input id="replay-file" type="file" accept=".json,application/json"></label>
-        <label>Скорость <select id="replay-speed"><option value="1">1×</option><option value="4">4×</option><option value="0" selected>максимум</option></select></label>
+        <label class="field">Часы в начале, уд/мин <input id="ref-start" type="number" inputmode="numeric" min="30" max="230"></label>
+        <label class="field">Часы в конце, уд/мин <input id="ref-end" type="number" inputmode="numeric" min="30" max="230"></label>
+        <label class="field">Условие <select id="ref-cond"><option>покой</option><option>после нагрузки</option><option>другое</option></select></label>
       </div>
     </details>
+    <button id="save" type="button" class="secondary">Сохранить запись</button>
+    <p id="save-status" class="fine" role="status"></p>
+    <p id="r-doctor" class="fine doctor"></p>
   </section>
 
-  <section id="debug" class="card debug" hidden aria-label="Отладка">
-    <h2>Отладка</h2>
+  <section id="history" class="history" hidden aria-labelledby="history-title">
+    <h2 id="history-title">Прошлые замеры</h2>
+    <ul id="session-list" class="session-list"></ul>
+    <p class="fine">Хранятся последние 10 замеров на этом телефоне. Safari может их стереть — нужную запись сохраните
+      файлом.</p>
+  </section>
+
+  <details id="tools" class="tools" hidden>
+    <summary>Для отладки</summary>
+    <button id="debug-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="debug">Панель отладки</button>
+    <div class="fields">
+      <label class="field">Проиграть файл записи <input id="replay-file" type="file" accept=".json,application/json"></label>
+      <label class="field">Скорость <select id="replay-speed"><option value="1">1×</option><option value="4">4×</option><option value="0" selected>максимум</option></select></label>
+    </div>
+    <div id="live-grid" class="grid" aria-label="Сетка 4×4, которую видит ядро"></div>
+    <p class="fine">Проверка камеры: <a href="probe/">проба</a>, <a href="probe/record.html">запись 50 с без ядра</a>.</p>
+    <p class="fine">Не медицинское изделие; пороги не откалиброваны для веба. Замеры записываются на этом телефоне и
+      уходят с него только по кнопке «Сохранить запись».</p>
+  </details>
+
+  <section id="debug" class="debug" hidden aria-label="Отладка">
     <p id="dbg-version" class="mono"></p>
     <h3>Кадры</h3>
     <p id="dbg-stats" class="mono"></p>
@@ -136,7 +131,6 @@
     <details><summary>Камера</summary><pre id="dbg-camera" class="mono"></pre></details>
     <details><summary>Итог (JSON)</summary><pre id="dbg-result" class="mono"></pre></details>
   </section>
-  <footer class="hint">Проверка камеры: <a href="probe/">проба</a> · <a href="probe/record.html">запись 50 с без ядра</a></footer>
 </main>
 
 <div id="announce" class="sr-only" aria-live="polite"></div>

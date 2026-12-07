@@ -5,7 +5,7 @@ import type { FailureReason, HintName, SessionResult, StateName } from "../core/
 
 export const STATE_TEXT: Record<StateName, string> = {
   IDLE: "Готов к замеру",
-  PREPARING: "Включаю камеру и вспышку",
+  PREPARING: "Включаю камеру",
   WAITING_FINGER: "Положите палец",
   SETTLING: "Подстраиваюсь",
   MEASURING: "Замер",
@@ -30,7 +30,7 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
   interrupted:
     "Замер прерван: страница ушла в фон, замер остановили или камера перестала давать кадры. Начните заново.",
   torch_unavailable: "Вспышка не включилась. Если телефон нагрелся — дайте ему остыть и попробуйте снова.",
-  no_finger: "Палец не найден за 20 с. Накройте подушечкой пальца объектив и вспышку — замер начнётся сам.",
+  no_finger: "Палец не найден за 20 с. Нажмите «Измерить снова» и сразу накройте подушечкой пальца камеру и вспышку.",
   low_fps: "Камера не успевает. Закройте другие приложения и попробуйте снова.",
   partial_cover: "Палец закрывал объектив не целиком. Накройте подушечкой пальца объектив и вспышку.",
   motion: "Мешало движение. Положите руку на стол и не двигайте телефон.",
@@ -42,10 +42,17 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
 export const RESET_TEXT = "Палец убран, замер сброшен — положите палец снова";
 /** After that reset, until the new attempt has clean time. */
 export const RESTARTED_TEXT = "Замер идёт заново — палец отрывался";
-/** D23: between measurements. */
-export const ARMING_TEXT = "Уберите палец — следующий замер начнётся, когда вы снова положите палец.";
-export const DORMANT_TEXT =
-  "Вспышка выключена. Накройте пальцем объектив и вспышку — замер начнётся сам, или нажмите «Начать сейчас».";
+/** A failed measurement in the list of previous ones. */
+export const FAILURE_SHORT: Record<FailureReason, string> = {
+  interrupted: "прерван",
+  torch_unavailable: "вспышка не включилась",
+  no_finger: "нет пальца",
+  low_fps: "камера не успевала",
+  partial_cover: "палец не накрывал камеру",
+  motion: "движение",
+  no_pulse: "пульс не виден",
+  low_quality: "сигнал неровный",
+};
 
 export const QUALITY_TEXT = { good: "хорошо", fair: "удовлетворительно" } as const;
 
@@ -84,11 +91,4 @@ export function resultView(r: SessionResult | null): ResultView {
     quality: "",
     notes: [ambiguous ? `${HINT_TEXT.AMBIGUOUS}. ${FAILURE_TEXT.low_quality}` : FAILURE_TEXT[reason]],
   };
-}
-
-/** One line for the list of stored sessions. */
-export function resultLine(r: SessionResult | null): string {
-  if (!r) return "без итога";
-  if (r.status === "completed") return `${r.pulse_bpm} уд/мин, ${r.quality ? QUALITY_TEXT[r.quality] : "—"}`;
-  return `отказ: ${r.failure_reason ?? "—"}`;
 }

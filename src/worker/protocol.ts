@@ -5,16 +5,13 @@ import type { Recording, SessionConfig } from "../session/recording";
 
 export type StopReason = "user" | "hidden";
 
-/** Between measurements (D23): torch on until the finger leaves, or torch off until the lens is covered. */
-export type WatchMode = "arming" | "dormant";
-
 export type ToWorker =
   | { type: "camera"; track: MediaStreamTrack; config: SessionConfig; meta: Record<string, unknown> }
   | { type: "replay"; name: string; text: string; speed: number }
-  | { type: "start-now" }
+  | { type: "note"; kind: LogKind; text: string }
   | { type: "stop"; reason: StopReason };
 
-export type LogKind = "state" | "hint" | "command" | "event" | "platform" | "error";
+export type LogKind = "state" | "hint" | "command" | "event" | "platform" | "page" | "error";
 
 export interface LogEntry {
   /** Seconds since the first frame (null before it). */
@@ -40,7 +37,6 @@ export type FromWorker =
   | { type: "debug"; snapshot: DebugSnapshot; stats: Stats }
   | { type: "log"; entry: LogEntry }
   | { type: "done"; result: SessionResult | null; recording: Recording }
-  | { type: "watch"; mode: WatchMode }
   /** The running measurement was reset (finger gone > 2 s); its `done` follows, then a new session starts. */
   | { type: "restart" }
   | { type: "camera-end"; reason: string }

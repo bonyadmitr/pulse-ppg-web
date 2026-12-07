@@ -21,7 +21,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let version = "";
 /** The running camera or replay: where stop and start requests go; its LiveSession is null between sessions. */
-let active: { stop(reason: StopReason): void; startNow?(): void; session: LiveSession | null } | null = null;
+let active: { stop(reason: StopReason): void; note?: CameraControl["note"]; session: LiveSession | null } | null = null;
 
 function newSession(config: SessionConfig, answerSettle: boolean): { core: PpgCore; session: LiveSession } {
   const core = new PpgCore();
@@ -42,7 +42,7 @@ const cameraHost: CameraHost = {
     return new MediaStreamTrackProcessor({ track }).readable.getReader();
   },
   setControl: (control: CameraControl | null, session) => {
-    active = control ? { stop: control.stop, startNow: control.startNow, session } : null;
+    active = control ? { stop: control.stop, note: control.note, session } : null;
   },
 };
 
@@ -124,8 +124,8 @@ function busy(): boolean {
 self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
   switch (m.type) {
-    case "start-now":
-      active?.startNow?.();
+    case "note":
+      active?.note?.(m.kind, m.text);
       break;
     case "stop":
       active?.stop(m.reason);

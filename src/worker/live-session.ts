@@ -11,6 +11,8 @@ import type { FromWorker, LogEntry, LogKind, Stats } from "./protocol";
 const TICK_S = 0.1;
 const GRID_S = 0.2;
 const DEBUG_S = 1;
+/** Every this many debug seconds the frame statistics also go into the journal of the recording. */
+const STATS_LOG_EVERY = 5;
 
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 
@@ -29,6 +31,7 @@ export class LiveSession {
   private secondFrames: { t: number; featuresMs: number; coreMs: number }[] = [];
   readonly errors: string[] = [];
   private end: SessionEnd | null = null;
+  private debugCount = 0;
 
   constructor(
     readonly runner: SessionRunner,
@@ -104,6 +107,15 @@ export class LiveSession {
       featuresMs: agg("featuresMs"),
       coreMs: agg("coreMs"),
     };
+    if (++this.debugCount % STATS_LOG_EVERY === 0) {
+      const f = stats.featuresMs;
+      const c = stats.coreMs;
+      this.note(
+        "platform",
+        `stats: ${stats.fps} fps, ${stats.frames} frames, ${stats.dropped} dropped, features ${f.mean}/${f.max} ms, core ${c.mean}/${c.max} ms`,
+        t,
+      );
+    }
     try {
       this.post({ type: "debug", snapshot: this.debug(), stats });
     } catch (e) {
