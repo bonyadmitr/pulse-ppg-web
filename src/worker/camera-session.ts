@@ -92,6 +92,8 @@ function frameDesc(frame: VideoFrame): FrameDesc {
 
 interface Current {
   core: { free(): void };
+  /** Dropped frames counted from this session's first frame (design §4.4: platform state per measurement). */
+  drops: DropCounter;
   session: LiveSession;
   info: Record<string, unknown>;
   firstFrameWall: number | null;
@@ -135,7 +137,6 @@ export async function runCamera(
   const wbMode = (track.getSettings() as MediaTrackSettings & { whiteBalanceMode?: string }).whiteBalanceMode;
   if (wb === "ok" && wbMode !== "manual") wb = `not applied (${wbMode ?? "?"})`;
   const hasTorch = caps.torch === true;
-  const drops = new DropCounter();
 
   let cur: Current | null = null;
   let watch: Watch | null = null;
@@ -244,6 +245,7 @@ export async function runCamera(
     cur = {
       core,
       session,
+      drops: new DropCounter(),
       info,
       firstFrameWall: null,
       lastTorchCheck: performance.now(),
@@ -320,7 +322,8 @@ export async function runCamera(
     if (lastFrameWall === null && now - startWall > FIRST_FRAME_S * 1000) {
       note("camera delivered no frame");
       void shutdown("no frames");
-    } else if (lastFrameWall !== null && now - lastFrameWall > WATCHDOG_S * 1000) {
+    } else if (lastFrameWall !== null && now - lastFrameWall > (starting ? TORCH_GIVE_UP_S : WATCHDOG_S) * 1000) {
+      // While the torch constraint is pending the frame loop waits for it: no frame is no camera fault yet.
       void shutdown("watchdog: no frame for 1 s");
     } else if (cur && cur.firstFrameWall !== null && now - cur.firstFrameWall > (TORCH_MAX_S + TORCH_GRACE_S) * 1000) {
       void shutdown("torch limit 60 s");
@@ -368,7 +371,6 @@ export async function runCamera(
       }
       if (ended) break;
       lastFrameWall = performance.now();
-      const dropped = drops.push(tS);
       if (!cur && wantSession) await beginSession();
       const s = cur as Current | null;
       if (s?.session.runner.ended) {
@@ -382,7 +384,7 @@ export async function runCamera(
         s.firstFrameWall ??= lastFrameWall;
         const runner = s.session.runner;
         const u = s.session.frame(
-          { tS, grid, dropped, accel: Number.NaN, torch: torchOn(track) ? 1 : 0, lensId: 0 },
+          { tS, grid, dropped: s.drops.push(tS), accel: Number.NaN, torch: torchOn(track) ? 1 : 0, lensId: 0 },
           lastFrameWall - t0,
         );
         if (runner.ended) {

@@ -337,6 +337,7 @@ async function startCamera(): Promise<void> {
     setPhase("idle");
     ui.state.textContent = STATE_TEXT.IDLE;
     ui.hint.textContent = (e as Error).name === "AbortError" ? "" : `${describeError(e)} Нажмите «Старт».`;
+    if ((e as Error).name === "AbortError") autoStart(); // hidden while opening and visible again
     return;
   }
   const track = stream.getVideoTracks()[0];
@@ -377,6 +378,7 @@ async function startCamera(): Promise<void> {
     await releaseCapture();
     setPhase("idle");
     resetStage();
+    autoStart();
     return;
   }
   try {
@@ -525,8 +527,11 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
           ui.state.textContent = STATE_TEXT.IDLE;
           ui.hint.textContent = "";
         }
-        // Hidden and shown again before the camera had ended: reopen now.
-        if (m.reason === "page hidden") autoStart();
+        if (m.reason === "page hidden")
+          autoStart(); // hidden and shown again before the camera had ended
+        else if (m.reason !== "stopped by user" && ui.result.hidden) {
+          ui.hint.textContent = `Камера выключилась (${m.reason}). Нажмите «Старт».`;
+        }
       });
       break;
     case "tick":
@@ -591,7 +596,8 @@ ui.stop.onclick = () => {
   send({ type: "stop", reason: "user" });
 };
 ui.save.onclick = () => void onSave();
-for (const el of [ui.refStart, ui.refEnd, ui.refCond]) el.onchange = storeReference;
+for (const el of [ui.refStart, ui.refEnd]) el.oninput = storeReference;
+ui.refCond.onchange = storeReference;
 ui.again.onclick = () => {
   if (replaying) return;
   ui.result.hidden = true;
