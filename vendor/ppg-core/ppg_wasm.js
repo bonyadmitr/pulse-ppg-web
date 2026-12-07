@@ -12,7 +12,7 @@ export class PpgCore {
         wasm.__wbg_ppgcore_free(ptr, 0);
     }
     /**
-     * Debug snapshot as JSON (design §6.3); cheap, does not change decisions.
+     * Debug snapshot as JSON (spec v2 §5); cheap, does not change decisions.
      * @returns {string}
      */
     debug() {
@@ -34,7 +34,7 @@ export class PpgCore {
         }
     }
     /**
-     * §7.5 result as JSON; a session that has not ended is reported as interrupted.
+     * Result as JSON; a session that has not ended is reported as interrupted.
      * @returns {string}
      */
     finalize() {
@@ -56,7 +56,7 @@ export class PpgCore {
         }
     }
     /**
-     * Clean time and RR of the result without the rounding of the §7.5 JSON.
+     * Clean time and RR of the result without the rounding of the result JSON.
      * @returns {string}
      */
     finalize_unrounded() {
