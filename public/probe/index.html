@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PulseCameraPPG — проба камеры</title>
+<style>
+  body { font: 15px/1.4 -apple-system, system-ui, sans-serif; margin: 16px; color: #111; }
+  button, select { font-size: 16px; padding: 10px 14px; margin: 4px 4px 4px 0; }
+  #status { font-weight: 600; margin: 12px 0; }
+  pre { background: #f4f4f4; padding: 8px; overflow-x: auto; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+  .hint { color: #555; }
+</style>
+</head>
+<body>
+<h1>Проба камеры</h1>
+<p class="hint">Проверяет, что умеет Safari на этом телефоне: камеры, вспышку, чтение кадров, частоту. Ничего не отправляет.
+На шаге 2 положите палец на объектив и вспышку и держите ~12 с.</p>
+<p>1. <button id="perm">Разрешить камеру и датчики</button></p>
+<p>2. Камера: <select id="cam" disabled></select> <button id="run" disabled>Проба 12 с</button></p>
+<div id="status"></div>
+<p><button id="share" disabled>Сохранить JSON</button> <button id="copy" disabled>Скопировать</button></p>
+<pre id="out"></pre>
+<script src="probe.js"></script>
+</body>
+</html>
