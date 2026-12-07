@@ -1,10 +1,10 @@
 // The measurement screen (design §4.5): setup once (the camera), then one screen with the state, the live
 // pulse, the clean time out of 18 s, the wave, the hint and the result. The worker owns the core; this thread owns
-// the camera permission, the preview, the accelerometer, the wake lock, storage and the screen.
+// the camera permission, the preview, the wake lock, storage and the screen. D23: no taps — the camera opens with
+// the page, a measurement starts by the finger, and after a result the next one waits for the next finger.
 
 import "./style.css";
 import { cameraSupported, describeError, listCameras, openCamera, preferredCamera, stopStream } from "./app/camera";
-import { MotionSource } from "./app/motion";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
 import { saveRecording } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
@@ -12,11 +12,21 @@ import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
 import { DebugPanel } from "./ui/debug-panel";
 import { byId, h, paintGrid } from "./ui/dom";
-import { DOCTOR_TEXT, HINT_TEXT, resultLine, resultView, STATE_TEXT } from "./ui/texts";
+import {
+  ARMING_TEXT,
+  DOCTOR_TEXT,
+  DORMANT_TEXT,
+  HINT_TEXT,
+  RESET_TEXT,
+  resultLine,
+  resultView,
+  STATE_TEXT,
+} from "./ui/texts";
 import { WaveView } from "./ui/wave";
-import type { FromWorker, ToWorker } from "./worker/protocol";
+import type { FromWorker, ToWorker, WatchMode } from "./worker/protocol";
 
-type Phase = "loading" | "idle" | "running" | "done";
+/** idle: camera off; watching: camera on between measurements (D23); running: a measurement or a replay. */
+type Phase = "loading" | "idle" | "watching" | "running";
 
 const pageErrors: string[] = [];
 window.addEventListener("error", (e) => pageErrors.push(String(e.message)));
@@ -71,9 +81,6 @@ const wave = new WaveView(byId<HTMLCanvasElement>("wave"));
 const debug = new DebugPanel();
 const worker = new Worker(new URL("./worker/worker.ts", import.meta.url), { type: "module" });
 const send = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
-const motion = new MotionSource((g) => {
-  if (phase === "running" && !replaying) send({ type: "accel", g });
-});
 
 let phase: Phase = "loading";
 let prefs: Prefs | null = loadPrefs();
@@ -85,8 +92,14 @@ let wakeLockState = "not requested";
 let lastState: string | null = null;
 let current: { id: string; recording: Recording } | null = null;
 let replaying = false;
-/** Set by Stop or by hiding the page while the camera is still being opened (no worker session yet). */
+/** Set by Stop or by hiding the page while the camera is still being opened (no worker camera yet). */
 let startCancelled = false;
+/** The camera is opening or running in the worker. */
+let cameraOn = false;
+/** Stop was pressed: the camera does not reopen by itself until Start. */
+let userStopped = false;
+/** The last measurement went from MEASURING back to WAITING_FINGER (finger gone > 2 s, D22). */
+let resetNotice = false;
 let cameraLabels: string[] = [];
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
@@ -98,14 +111,16 @@ function announce(text: string): void {
 function setPhase(p: Phase): void {
   phase = p;
   const running = p === "running";
-  ui.start.hidden = running || p === "done";
+  const busy = running || p === "watching";
+  ui.start.hidden = running;
+  ui.start.textContent = p === "watching" ? "Начать сейчас" : "Старт";
   ui.start.disabled = !coreReady || !prefs || p === "loading";
-  ui.stop.hidden = !running;
-  ui.settings.disabled = running;
-  ui.replayFile.disabled = running;
-  ui.instruction.hidden = running || p === "done";
-  ui.result.hidden = p !== "done";
-  for (const b of ui.sessionList.querySelectorAll("button")) b.disabled = running;
+  ui.stop.hidden = !busy;
+  ui.stop.textContent = running ? "Стоп" : "Выключить камеру";
+  ui.settings.disabled = busy;
+  ui.replayFile.disabled = busy;
+  ui.instruction.hidden = running || !ui.result.hidden;
+  for (const b of ui.sessionList.querySelectorAll("button")) b.disabled = busy;
 }
 
 function showCameraLine(): void {
@@ -122,6 +137,7 @@ function resetStage(): void {
   wave.clear();
   ui.liveGrid.replaceChildren();
   lastState = null;
+  resetNotice = false;
 }
 
 function showProgress(clean: number, target: number): void {
@@ -134,9 +150,12 @@ function showProgress(clean: number, target: number): void {
 
 function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
   if (u.state !== lastState) {
+    if (lastState === "MEASURING" && u.state === "WAITING_FINGER") resetNotice = true;
+    else if (u.state !== "WAITING_FINGER") resetNotice = false;
     lastState = u.state;
-    ui.state.textContent = STATE_TEXT[u.state];
-    announce(STATE_TEXT[u.state]);
+    const text = resetNotice ? RESET_TEXT : STATE_TEXT[u.state];
+    ui.state.textContent = text;
+    announce(text);
   }
   ui.bpm.textContent = u.liveBpm > 0 ? String(u.liveBpm) : "—";
   ui.heart.classList.toggle("on", u.liveBpm > 0);
@@ -167,6 +186,13 @@ function showResult(r: SessionResult | null): void {
   ui.bpm.textContent = "—";
   ui.heart.classList.remove("on");
   announce(ok ? `Пульс ${v.headline} ударов в минуту. ${v.quality}. ${v.notes.join(" ")}` : v.notes.join(" "));
+}
+
+function showWatch(mode: WatchMode, afterResult: boolean): void {
+  ui.hint.textContent = mode === "arming" ? ARMING_TEXT : DORMANT_TEXT;
+  if (!afterResult) ui.state.textContent = STATE_TEXT.WAITING_FINGER;
+  ui.bpm.textContent = "—";
+  ui.heart.classList.remove("on");
 }
 
 async function releaseCapture(): Promise<void> {
@@ -214,7 +240,6 @@ function stopSetupPreview(): void {
 }
 
 async function onAllow(): Promise<void> {
-  motion.request();
   ui.setupError.hidden = true;
   ui.allow.disabled = true;
   try {
@@ -250,16 +275,27 @@ function closeSetup(): void {
   ui.measure.hidden = false;
   showCameraLine();
   setPhase(phase === "loading" ? "loading" : "idle");
+  autoStart();
 }
 
 // ----- measurement -----
 
 function onStart(): void {
-  motion.request();
-  void startMeasurement();
+  userStopped = false;
+  void requestWakeLock();
+  if (phase === "watching") send({ type: "start-now" });
+  else void startCamera();
+}
+
+/** D23: the camera opens by itself once set up, the core is loaded and the page is visible. */
+function autoStart(): void {
+  if (phase === "idle" && prefs && coreReady && !userStopped && !document.hidden && cameraSupported()) {
+    void startCamera();
+  }
 }
 
 async function requestWakeLock(): Promise<void> {
+  if (wakeLock && !wakeLock.released) return;
   if (!("wakeLock" in navigator)) {
     wakeLockState = "absent";
     return;
@@ -272,14 +308,15 @@ async function requestWakeLock(): Promise<void> {
   }
 }
 
-async function startMeasurement(): Promise<void> {
-  if (phase === "running" || !prefs) return;
+async function startCamera(): Promise<void> {
+  if (cameraOn || phase === "running" || !prefs) return;
+  cameraOn = true;
   replaying = false;
   startCancelled = false;
   resetStage();
+  ui.result.hidden = true;
   debug.reset();
-  motion.reset();
-  setPhase("running");
+  setPhase("watching");
   ui.state.textContent = STATE_TEXT.PREPARING;
   await requestWakeLock();
   let stream: MediaStream;
@@ -290,10 +327,11 @@ async function startMeasurement(): Promise<void> {
       throw new DOMException("stopped while opening the camera", "AbortError");
     }
   } catch (e) {
+    cameraOn = false;
     await releaseCapture();
     setPhase("idle");
     ui.state.textContent = STATE_TEXT.IDLE;
-    ui.hint.textContent = (e as Error).name === "AbortError" ? "" : describeError(e);
+    ui.hint.textContent = (e as Error).name === "AbortError" ? "" : `${describeError(e)} Нажмите «Старт».`;
     return;
   }
   const track = stream.getVideoTracks()[0];
@@ -325,12 +363,12 @@ async function startMeasurement(): Promise<void> {
     camera_choice: prefs.cameraLabel,
     cameras: cameraLabels,
     wake_lock: wakeLockState,
-    motion_permission: motion.permission,
     app: import.meta.env.MODE,
   };
   debug.showCamera({ camera: track.label, settings: track.getSettings() });
   if (startCancelled) {
     track.stop();
+    cameraOn = false;
     await releaseCapture();
     setPhase("idle");
     resetStage();
@@ -340,6 +378,7 @@ async function startMeasurement(): Promise<void> {
     send({ type: "camera", track, config, meta }, [track]);
   } catch (e) {
     track.stop();
+    cameraOn = false;
     await releaseCapture();
     setPhase("idle");
     ui.hint.textContent = `Браузер не передал камеру в воркер: ${(e as Error).message}`;
@@ -347,7 +386,7 @@ async function startMeasurement(): Promise<void> {
 }
 
 async function startReplay(name: string, text: string): Promise<void> {
-  if (phase === "running") return;
+  if (phase !== "idle") return;
   stopSetupPreview();
   ui.setup.hidden = true;
   ui.measure.hidden = false;
@@ -361,13 +400,18 @@ async function startReplay(name: string, text: string): Promise<void> {
 }
 
 async function onDone(result: SessionResult | null, recording: Recording): Promise<void> {
-  await releaseCapture();
   recording.errors_page = pageErrors.splice(0);
+  if (recording.source === "app" && result?.failure_reason === "no_finger") {
+    // Nobody came within 20 s: the camera keeps watching (D23); nothing to show or keep.
+    setPhase("watching");
+    return;
+  }
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
   current = { id, recording };
+  ui.result.hidden = false;
   showResult(result);
   if (result) debug.showResult(result);
-  setPhase("done");
+  setPhase(recording.source === "app" && cameraOn ? "watching" : "idle");
   if (recording.source !== "app") return;
   try {
     await putSession(id, recording);
@@ -436,13 +480,34 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       coreReady = true;
       ui.version.textContent = m.version;
       setPhase(phase === "loading" ? "idle" : phase);
+      autoStart();
       break;
     case "fatal":
       ui.fatal.hidden = false;
       ui.fatal.textContent = `Ядро не загрузилось: ${m.message}`;
       break;
     case "started":
+      if (m.source === "camera") {
+        resetStage();
+        ui.result.hidden = true;
+        debug.reset();
+        setPhase("running");
+      }
       announce(m.source === "camera" ? "Замер начался" : `Проигрывание ${m.name}`);
+      break;
+    case "watch":
+      setPhase("watching");
+      showWatch(m.mode, !ui.result.hidden);
+      break;
+    case "camera-end":
+      cameraOn = false;
+      void releaseCapture().then(() => {
+        setPhase("idle");
+        if (ui.result.hidden) {
+          ui.state.textContent = STATE_TEXT.IDLE;
+          ui.hint.textContent = "";
+        }
+      });
       break;
     case "tick":
       wave.push(m.waves);
@@ -463,24 +528,36 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "error":
       ui.hint.textContent = m.message;
-      if (phase === "running") void releaseCapture().then(() => setPhase("idle"));
+      if (phase !== "idle") {
+        cameraOn = false;
+        void releaseCapture().then(() => setPhase("idle"));
+      }
       break;
   }
 };
 worker.onerror = (e) => {
   ui.fatal.hidden = false;
   ui.fatal.textContent = `Ошибка воркера: ${e.message}`;
-  if (phase === "running") void releaseCapture().then(() => setPhase("idle"));
+  if (phase !== "idle") {
+    cameraOn = false;
+    void releaseCapture().then(() => setPhase("idle"));
+  }
 };
 
 // ----- wiring -----
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && phase === "running") {
+  if (document.hidden && cameraOn) {
     startCancelled = true;
     send({ type: "stop", reason: "hidden" });
     previewTrack?.stop();
+  } else if (!document.hidden) {
+    autoStart();
   }
+});
+// Safari may refuse the wake lock without a tap: any tap while the camera is on asks again.
+document.addEventListener("pointerdown", () => {
+  if (cameraOn) void requestWakeLock();
 });
 
 ui.allow.onclick = () => void onAllow();
@@ -490,13 +567,14 @@ ui.settings.onclick = openSetup;
 ui.start.onclick = onStart;
 ui.stop.onclick = () => {
   startCancelled = true;
+  if (!replaying) userStopped = true;
   send({ type: "stop", reason: "user" });
 };
 ui.save.onclick = () => void onSave();
 ui.again.onclick = () => {
-  setPhase("idle");
-  resetStage();
-  if (!replaying) onStart();
+  if (replaying) return;
+  ui.result.hidden = true;
+  onStart();
 };
 ui.debugToggle.onclick = () => ui.debugToggle.setAttribute("aria-expanded", String(debug.toggle()));
 ui.replayFile.onchange = async () => {

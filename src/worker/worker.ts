@@ -7,27 +7,21 @@
 import initCore, { core_version, PpgCore } from "../../vendor/ppg-core/ppg_wasm.js";
 import wasmUrl from "../../vendor/ppg-core/ppg_wasm_bg.wasm?url";
 import type { DebugSnapshot } from "../core/codes";
-import { roundFeature } from "../platform/features";
 import { parseRecording, type SessionConfig } from "../session/recording";
 import { replayRecording } from "../session/replay";
 import { type CoreApi, SessionRunner } from "../session/runner";
-import { type CameraHost, runCamera } from "./camera-session";
+import { type CameraControl, type CameraHost, runCamera } from "./camera-session";
 import { LiveSession } from "./live-session";
 import type { FromWorker, StopReason, ToWorker } from "./protocol";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-/** No devicemotion sample this long: the accelerometer is unknown (NaN). */
-const ACCEL_STALE_MS = 500;
-
 const post = (m: FromWorker): void => self.postMessage(m);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let version = "";
-let accelG = Number.NaN;
-let accelWall = Number.NEGATIVE_INFINITY;
-/** The running session: where stop requests go (its LiveSession is null while a camera session is set up). */
-let active: { stop(reason: StopReason): void; session: LiveSession | null } | null = null;
+/** The running camera or replay: where stop and start requests go; its LiveSession is null between sessions. */
+let active: { stop(reason: StopReason): void; startNow?(): void; session: LiveSession | null } | null = null;
 
 function newSession(config: SessionConfig, answerSettle: boolean): { core: PpgCore; session: LiveSession } {
   const core = new PpgCore();
@@ -47,10 +41,8 @@ const cameraHost: CameraHost = {
     if (typeof MediaStreamTrackProcessor === "undefined") throw new Error("MediaStreamTrackProcessor is missing");
     return new MediaStreamTrackProcessor({ track }).readable.getReader();
   },
-  accel: () => (performance.now() - accelWall < ACCEL_STALE_MS ? roundFeature(accelG) : Number.NaN),
-  setStop: (stop, session) => {
-    if (stop) active = { stop, session };
-    else if (active?.session === session) active = null;
+  setControl: (control: CameraControl | null, session) => {
+    active = control ? { stop: control.stop, startNow: control.startNow, session } : null;
   },
 };
 
@@ -132,9 +124,8 @@ function busy(): boolean {
 self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
   switch (m.type) {
-    case "accel":
-      accelG = m.g;
-      accelWall = performance.now();
+    case "start-now":
+      active?.startNow?.();
       break;
     case "stop":
       active?.stop(m.reason);

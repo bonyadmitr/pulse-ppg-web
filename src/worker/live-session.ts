@@ -111,9 +111,9 @@ export class LiveSession {
     }
   }
 
-  /** Ends the session (idempotent) and posts the result with the recording. */
-  finish(source: Recording["source"], meta: Record<string, unknown>): void {
-    if (this.end) return;
+  /** Ends the session (idempotent), posts the result with the recording and returns the end. */
+  finish(source: Recording["source"], meta: Record<string, unknown>): SessionEnd {
+    if (this.end) return this.end;
     try {
       this.end = this.runner.finish();
     } catch (e) {
@@ -137,5 +137,6 @@ export class LiveSession {
       timing: { features_ms: this.featuresMs, core_ms: r.coreMs.map(r2) },
     };
     this.post({ type: "done", result: this.end.result, recording });
+    return this.end;
   }
 }
