@@ -666,7 +666,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "fatal":
       ui.fatal.hidden = false;
-      ui.fatal.textContent = `Ядро не загрузилось: ${m.message}`;
+      ui.fatal.textContent = "Сайт загрузился не полностью — обновите страницу.";
       journal.add("error", `core did not load: ${m.message}`);
       break;
     case "started":

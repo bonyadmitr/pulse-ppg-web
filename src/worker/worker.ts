@@ -75,7 +75,21 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
 self.addEventListener("error", (e) => active?.session?.note("error", `worker: ${e.message}`));
 self.addEventListener("unhandledrejection", (e) => active?.session?.note("error", `worker: ${String(e.reason)}`));
 
-initCore({ module_or_path: wasmUrl })
+/** The core's .wasm may fail to load right after the site is updated or while the page wakes up («Load failed» in the
+ *  journal): three tries a second apart before giving up (D43). */
+async function loadCore(tries = 3): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      await initCore({ module_or_path: wasmUrl });
+      return;
+    } catch (e) {
+      if (i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
+loadCore()
   .then(() => {
     version = core_version();
     post({ type: "ready", version });
