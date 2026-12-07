@@ -6,7 +6,7 @@ import type { FailureReason, HintName, SessionResult, StateName } from "../core/
 export const STATE_TEXT: Record<StateName, string> = {
   IDLE: "Готов к замеру",
   PREPARING: "Включаю камеру",
-  WAITING_FINGER: "Положите палец",
+  WAITING_FINGER: "Слегка накройте подушечкой пальца камеру и вспышку, не давите",
   SETTLING: "Подстраиваюсь",
   MEASURING: "Держите палец неподвижно",
   COMPLETED: "Готово",
@@ -52,7 +52,13 @@ export const FAILURE_SHORT: Record<FailureReason, string> = {
   low_quality: "сигнал неровный",
 };
 
-export const QUALITY_TEXT = { good: "хорошо", fair: "удовлетворительно" } as const;
+/** The core's quality grade is about the signal the pulse was counted from (short, for the list of measurements). */
+export const QUALITY_TEXT = { good: "сигнал чистый", fair: "сигнал с помехами" } as const;
+/** The same on the result, with what it means for the number. */
+export const QUALITY_LINE = {
+  good: "Сигнал чистый — пульс посчитан надёжно",
+  fair: "Сигнал с помехами — число может быть менее точным",
+} as const;
 
 export const IRREGULAR_TEXT =
   "Интервалы между ударами сильно различаются — число может быть неточным. Если вас беспокоит сердце, обратитесь к врачу.";
@@ -78,7 +84,7 @@ export function resultView(r: SessionResult | null): ResultView {
     if (r.log?.early === true) notes.push(EARLY_TEXT);
     return {
       headline: String(r.pulse_bpm),
-      quality: r.quality ? `Оценка: ${QUALITY_TEXT[r.quality]}` : "",
+      quality: r.quality ? QUALITY_LINE[r.quality] : "",
       notes,
     };
   }

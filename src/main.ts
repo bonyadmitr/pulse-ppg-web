@@ -61,6 +61,7 @@ const ui = {
   dialLabel: byId("dial-label"),
   howto: byId("howto"),
   liveVideo: byId<HTMLVideoElement>("live-video"),
+  lensView: byId("lens-view"),
   arc: byId("ring-arc") as unknown as SVGCircleElement,
   heart: byId("heart"),
   bpm: byId("bpm"),
@@ -225,11 +226,10 @@ function dialLabel(u: CoreUpdate): string {
   }
 }
 
-/** Before the finger: the camera in the dial and the card with how to place it; then only the measurement. */
+/** Before the finger: the camera in the dial and the picture of how to place it below the lines; then only the
+ *  measurement. Nothing above the picture moves (the dial and the lines keep their size). */
 function showWaiting(waiting: boolean): void {
-  ui.measure.classList.toggle("waiting", waiting);
   ui.howto.hidden = !waiting;
-  ui.state.hidden = waiting;
 }
 
 function showUpdate(u: CoreUpdate, beats: number): void {
@@ -244,7 +244,9 @@ function showUpdate(u: CoreUpdate, beats: number): void {
   }
   showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
-  ui.hint.textContent = HINT_TEXT[u.hint] || cameraWarning;
+  // while waiting, the state line already says where the finger goes
+  const hint = u.state === "WAITING_FINGER" && u.hint === "PLACE_FINGER" ? "NONE" : u.hint;
+  ui.hint.textContent = HINT_TEXT[hint] || cameraWarning;
   advanceRing(u);
   if (beats > 0) {
     ui.heart.classList.add("beat");
@@ -303,6 +305,7 @@ async function releaseCapture(): Promise<void> {
   previewTrack?.stop();
   previewTrack = null;
   ui.liveVideo.srcObject = null;
+  ui.lensView.classList.remove("live");
   try {
     await wakeLock?.release();
   } catch {
@@ -438,7 +441,9 @@ async function startCamera(): Promise<void> {
     }
   }
   previewTrack = track.clone();
+  ui.lensView.classList.remove("live");
   ui.liveVideo.srcObject = new MediaStream([previewTrack]);
+  ui.liveVideo.requestVideoFrameCallback(() => ui.lensView.classList.add("live"));
   ui.liveVideo.play().catch((e) => pageNote(`preview play: ${(e as Error).name}`));
   const config: SessionConfig = {
     model_id: `web ${screenId}`,

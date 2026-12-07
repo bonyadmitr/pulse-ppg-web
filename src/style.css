@@ -213,9 +213,10 @@ a:focus-visible {
 
 /* ----- the dial ----- */
 
+/* one size on every screen: the start button, the camera and the ring stay in place */
 .dial {
   position: relative;
-  width: min(100%, 46dvh, 380px);
+  width: min(100%, 36dvh, 300px);
   aspect-ratio: 1;
   margin: 0 auto;
 }
@@ -255,9 +256,19 @@ a:focus-visible {
 }
 
 .lens-view video {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+/* the camera fades in with its first frame, not while it is still sizing itself */
+.lens-view.live video {
+  opacity: 1;
 }
 
 .lens-view::after {
@@ -330,7 +341,7 @@ a:focus-visible {
 }
 
 .state-line {
-  min-height: 1.4em;
+  min-height: 2.6em;
   text-align: center;
   font-size: 19px;
   font-weight: 650;
@@ -351,7 +362,7 @@ a:focus-visible {
 /* the start button fills the dial: the first thing to press */
 .start-dial {
   position: absolute;
-  inset: 9%;
+  inset: 7%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -359,9 +370,7 @@ a:focus-visible {
   gap: 8px;
   border-radius: 50%;
   background: radial-gradient(circle at 38% 30%, #ff5a74, var(--blood) 45%, var(--blood-deep));
-  box-shadow:
-    0 0 0 10px color-mix(in srgb, var(--blood) 14%, transparent),
-    0 18px 50px color-mix(in srgb, var(--blood) 35%, transparent);
+  box-shadow: 0 18px 50px color-mix(in srgb, var(--blood) 35%, transparent);
   color: #fff;
   font-size: 26px;
   font-weight: 700;
@@ -438,10 +447,6 @@ a:focus-visible {
   opacity: 0.55;
 }
 
-.measure.waiting .dial {
-  width: min(100%, 34dvh, 300px);
-}
-
 .camera-line {
   text-align: center;
 }
@@ -456,7 +461,6 @@ a:focus-visible {
 
 .measure {
   min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
-  justify-content: space-between;
 }
 
 /* ----- result ----- */
