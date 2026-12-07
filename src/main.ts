@@ -22,6 +22,7 @@ import {
   RESET_TEXT,
   RESTARTED_TEXT,
   resultView,
+  SEARCHING_TEXT,
   STATE_TEXT,
 } from "./ui/texts";
 import { WaveView } from "./ui/wave";
@@ -114,6 +115,10 @@ let resetNotice = false;
 let restarting = false;
 let cameraLabels: string[] = [];
 const pendingNotes: { t: string; text: string }[] = [];
+/** Elapsed seconds of the attempt when the core entered MEASURING (null outside it). */
+let measuringSince: number | null = null;
+/** The reset text stays this long into the new attempt's measuring at most (then the real state). */
+const RESTARTED_SHOW_S = 5;
 /** The chosen camera was not available: said in the hint line whenever the core has no hint. */
 let cameraWarning = "";
 
@@ -166,6 +171,7 @@ function resetStage(): void {
   wave.clear();
   lastState = null;
   resetNotice = false;
+  measuringSince = null;
 }
 
 function showProgress(clean: number, target: number): void {
@@ -182,22 +188,26 @@ function showBpm(bpm: number): void {
   ui.bpm.classList.toggle("empty", bpm <= 0);
 }
 
-function stateText(state: CoreUpdate["state"]): string {
-  if (!resetNotice) return STATE_TEXT[state];
-  return state === "SETTLING" || state === "MEASURING" ? RESTARTED_TEXT : RESET_TEXT;
+/** The line under the dial: the reset while it is news, then whether the core has found the pulse. */
+function stateLine(u: CoreUpdate, elapsed: number): string {
+  if (u.state !== "MEASURING") {
+    measuringSince = null;
+    if (!resetNotice) return STATE_TEXT[u.state];
+    return u.state === "SETTLING" ? RESTARTED_TEXT : RESET_TEXT;
+  }
+  measuringSince ??= elapsed;
+  if (resetNotice && u.cleanS <= 0 && elapsed - measuringSince < RESTARTED_SHOW_S) return RESTARTED_TEXT;
+  resetNotice = false;
+  return u.liveBpm > 0 ? STATE_TEXT.MEASURING : SEARCHING_TEXT;
 }
 
 function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
-  if (u.state !== lastState) {
-    if (lastState === "MEASURING" && u.state === "WAITING_FINGER") resetNotice = true;
-    lastState = u.state;
-    const text = stateText(u.state);
+  if (lastState === "MEASURING" && u.state === "WAITING_FINGER") resetNotice = true;
+  lastState = u.state;
+  const text = stateLine(u, elapsed);
+  if (text !== ui.state.textContent) {
     ui.state.textContent = text;
     announce(text);
-  }
-  if (resetNotice && u.state === "MEASURING" && u.cleanS > 0) {
-    resetNotice = false;
-    ui.state.textContent = STATE_TEXT.MEASURING;
   }
   showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
