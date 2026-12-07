@@ -107,33 +107,3 @@ export interface SessionResult {
 
 /** Debug snapshot JSON of the core (spec v2 §5). Non-finite numbers come as the strings "NaN", "Infinity". */
 export type Num = number | string;
-
-export interface DebugSnapshot {
-  t_s: Num;
-  state: StateName;
-  contact: { rg: Num; rb: Num; luma: Num; cov_cv: Num; dark_cells: Num; clip_r: Num; mean_r: Num } | null;
-  finger_raw: boolean;
-  finger: boolean;
-  fps: Num | null;
-  fps_ok: boolean;
-  clean_s: Num;
-  live_bpm: number;
-  working: number | null;
-  candidates: {
-    name: string;
-    snr_db: Num;
-    coherence: Num;
-    level: QualityName;
-    score: Num;
-    t_hat_s: Num;
-    t_hat_source: string;
-    r_med: Num;
-    q: Num;
-    alt: boolean;
-    ambiguous: boolean;
-    invalid: boolean;
-  }[];
-  segments: { t0_s: Num; duration_s: Num }[];
-  beats: { t_s: Num; amp: Num; outcome: string; corr: Num }[];
-  rr: { t_s: Num; rr_s: Num; flag: string }[];
-}

@@ -126,13 +126,7 @@ function start(seconds: number, opts: { fps?: number; plan?: Plan; freeThrows?: 
         answerSettle: true,
         onEvent: (e) => session?.onEvent(e.type, e.value, e.t_s),
       });
-      session = new LiveSession(
-        runner,
-        (m) => posts.push(m),
-        () => {
-          throw new Error("no debug");
-        },
-      );
+      session = new LiveSession(runner, (m) => posts.push(m));
       const free = () => {
         if (opts.freeThrows) throw new Error("free failed");
       };

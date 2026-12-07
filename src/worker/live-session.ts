@@ -1,26 +1,21 @@
 // One session as the page sees it: the runner plus what goes to the screen (updates batched every 0.1 s of frame
-// time, the grid every 0.2 s, the debug snapshot every second), the journal of states, hints, commands and events,
-// and the recording at the end. Throttled by frame time, so a replay at any speed shows the same.
+// time), the journal of states, hints, commands, events and frame statistics every 10 s, and the recording at the end.
 
-import type { CoreUpdate, DebugSnapshot, EventName, StateName } from "../core/codes";
-import { GRID_LEN } from "../core/codes";
+import type { CoreUpdate, EventName, StateName } from "../core/codes";
 import { RECORDING_FORMAT, RECORDING_VERSION, type Recording } from "../session/recording";
 import type { FrameInput, SessionEnd, SessionRunner } from "../session/runner";
-import type { FromWorker, LogEntry, LogKind, Stats } from "./protocol";
+import type { FromWorker, LogEntry, LogKind } from "./protocol";
 
 const TICK_S = 0.1;
-const GRID_S = 0.2;
-const DEBUG_S = 1;
-/** Every this many debug seconds the frame statistics also go into the journal of the recording. */
-const STATS_LOG_EVERY = 10;
+/** Frame statistics go into the journal of the recording this often (frame time). */
+const STATS_S = 10;
 
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 
 export class LiveSession {
   private firstT: number | null = null;
   private lastTick = Number.NEGATIVE_INFINITY;
-  private lastGrid = Number.NEGATIVE_INFINITY;
-  private lastDebug = Number.NEGATIVE_INFINITY;
+  private lastStats: number | null = null;
   private waves: number[] = [];
   private beats = 0;
   private state: StateName | null = null;
@@ -31,12 +26,10 @@ export class LiveSession {
   private secondFrames: { t: number; featuresMs: number; coreMs: number }[] = [];
   readonly errors: string[] = [];
   private end: SessionEnd | null = null;
-  private debugCount = 0;
 
   constructor(
     readonly runner: SessionRunner,
     private readonly post: (m: FromWorker) => void,
-    private readonly debug: () => DebugSnapshot,
   ) {}
 
   private elapsed(t: number | null): number | null {
@@ -74,13 +67,10 @@ export class LiveSession {
     if (u.beat) this.beats++;
     const terminal = this.runner.ended;
     if (f.tS - this.lastTick >= TICK_S || terminal) this.flushTick(f.tS, u);
-    if (f.tS - this.lastGrid >= GRID_S) {
-      this.lastGrid = f.tS;
-      this.post({ type: "grid", grid: Array.from(f.grid.subarray(0, GRID_LEN - 32)) });
-    }
-    if (f.tS - this.lastDebug >= DEBUG_S || terminal) {
-      this.lastDebug = f.tS;
-      this.postDebug(f.tS);
+    this.lastStats ??= f.tS;
+    if (f.tS - this.lastStats >= STATS_S) {
+      this.logStats(f.tS);
+      this.lastStats = f.tS;
     }
     return u;
   }
@@ -92,35 +82,21 @@ export class LiveSession {
     this.beats = 0;
   }
 
-  private postDebug(t: number): void {
-    this.secondFrames = this.secondFrames.filter((s) => t - s.t < DEBUG_S);
+  /** Frame rate, drops and the time of features and core over the last STATS_S of frame time, into the journal. */
+  private logStats(t: number): void {
+    this.secondFrames = this.secondFrames.filter((s) => t - s.t < STATS_S);
     const n = this.secondFrames.length;
     const span = n > 1 ? this.secondFrames[n - 1].t - this.secondFrames[0].t : 0;
     const agg = (k: "featuresMs" | "coreMs") => {
       const v = this.secondFrames.map((s) => s[k]);
-      return { mean: r2(v.reduce((a, b) => a + b, 0) / Math.max(1, n)), max: r2(Math.max(0, ...v)) };
+      return `${r2(v.reduce((a, b) => a + b, 0) / Math.max(1, n))}/${r2(Math.max(0, ...v))}`;
     };
-    const stats: Stats = {
-      frames: this.runner.frames.length,
-      fps: span > 0 ? r2((n - 1) / span) : 0,
-      dropped: this.droppedTotal,
-      featuresMs: agg("featuresMs"),
-      coreMs: agg("coreMs"),
-    };
-    if (++this.debugCount % STATS_LOG_EVERY === 0) {
-      const f = stats.featuresMs;
-      const c = stats.coreMs;
-      this.note(
-        "platform",
-        `stats: ${stats.fps} fps, ${stats.frames} frames, ${stats.dropped} dropped, features ${f.mean}/${f.max} ms, core ${c.mean}/${c.max} ms`,
-        t,
-      );
-    }
-    try {
-      this.post({ type: "debug", snapshot: this.debug(), stats });
-    } catch (e) {
-      this.note("error", `debug: ${(e as Error).message}`);
-    }
+    const fps = span > 0 ? r2((n - 1) / span) : 0;
+    this.note(
+      "platform",
+      `stats: ${fps} fps, ${this.runner.frames.length} frames, ${this.droppedTotal} dropped, features ${agg("featuresMs")} ms, core ${agg("coreMs")} ms`,
+      t,
+    );
   }
 
   /** Ends the session (idempotent), posts the result with the recording and returns the end. */

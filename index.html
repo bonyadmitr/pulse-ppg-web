@@ -26,7 +26,7 @@
   </section>
 
   <section id="home" class="screen home" hidden aria-labelledby="home-title">
-    <header class="top"><h1 id="home-title">Пульс <span class="tag">тест</span></h1></header>
+    <header class="top"><h1 id="home-title">Пульс</h1></header>
     <div class="dial idle" aria-hidden="true">
       <svg class="ring" viewBox="0 0 200 200"><circle class="track" cx="100" cy="100" r="94"/></svg>
       <svg class="howto" viewBox="0 0 120 120">
@@ -83,42 +83,10 @@
     <ul id="session-list" class="session-list"></ul>
     <button id="export" type="button" class="secondary">Отправить журнал и замеры</button>
     <p id="export-status" class="fine" role="status"></p>
-    <p class="fine">Один файл: журнал приложения и последние 10 замеров с этого телефона.</p>
+    <p class="fine">Если что-то работает не так — отправьте разработчику один файл: журнал приложения и последние 10
+      замеров с этого телефона.</p>
   </section>
 
-  <details id="tools" class="tools" hidden>
-    <summary>Для отладки</summary>
-    <button id="debug-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="debug">Панель отладки</button>
-    <div class="fields">
-      <label class="field">Проиграть файл записи <input id="replay-file" type="file" accept=".json,application/json"></label>
-      <label class="field">Скорость <select id="replay-speed"><option value="1">1×</option><option value="4">4×</option><option value="0" selected>максимум</option></select></label>
-    </div>
-    <div id="live-grid" class="grid" aria-label="Сетка 4×4, которую видит ядро"></div>
-    <p class="fine">Проверка камеры: <a href="probe/">проба</a>, <a href="probe/record.html">запись 50 с без ядра</a>.</p>
-    <p class="fine">Не медицинское изделие; пороги не откалиброваны для веба. Замеры записываются на этом телефоне и
-      уходят с него только по кнопке «Сохранить запись».</p>
-  </details>
-
-  <section id="debug" class="debug" hidden aria-label="Отладка">
-    <p id="dbg-version" class="mono"></p>
-    <h3>Кадры</h3>
-    <p id="dbg-stats" class="mono"></p>
-    <h3>Палец</h3>
-    <p id="dbg-finger" class="mono"></p>
-    <h3>Кандидаты</h3>
-    <div class="table-wrap">
-      <table class="mono">
-        <thead><tr><th>канал</th><th>SNR</th><th>coh</th><th>окно</th><th>балл</th><th>T̂</th><th>ист.</th><th>r̃</th><th>q</th><th>флаги</th></tr></thead>
-        <tbody id="dbg-candidates"></tbody>
-      </table>
-    </div>
-    <h3>Удары и RR</h3>
-    <pre id="dbg-beats" class="mono"></pre>
-    <h3>Журнал</h3>
-    <ol id="dbg-log" class="log mono"></ol>
-    <details><summary>Камера</summary><pre id="dbg-camera" class="mono"></pre></details>
-    <details><summary>Итог (JSON)</summary><pre id="dbg-result" class="mono"></pre></details>
-  </section>
 </main>
 
 <div id="announce" class="sr-only" aria-live="polite"></div>

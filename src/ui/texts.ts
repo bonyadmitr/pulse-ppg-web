@@ -58,8 +58,7 @@ export const IRREGULAR_TEXT =
   "Интервалы между ударами сильно различаются — число может быть неточным. Если вас беспокоит сердце, обратитесь к врачу.";
 export const ALTERNATING_TEXT = "Форма пульсовой волны чередуется — число может быть неточным.";
 export const EARLY_TEXT = "Замер короче обычного.";
-export const DOCTOR_TEXT =
-  "Это тестовая версия, не медицинское изделие. Если вас беспокоит самочувствие или сердце — проверьтесь у врача.";
+export const DOCTOR_TEXT = "Не медицинское изделие. Если вас беспокоит самочувствие или сердце — проверьтесь у врача.";
 
 export interface ResultView {
   headline: string;
@@ -67,7 +66,8 @@ export interface ResultView {
   notes: string[];
 }
 
-export const CORE_ERROR_TEXT = "Ошибка ядра — замер не завершён. Сохраните запись: по ней разберут, что случилось.";
+export const CORE_ERROR_TEXT =
+  "Внутренняя ошибка — замер не завершён. Отправьте журнал (кнопка ниже), по нему разберут, что случилось.";
 
 export function resultView(r: SessionResult | null): ResultView {
   if (!r) return { headline: "—", quality: "", notes: [CORE_ERROR_TEXT] };

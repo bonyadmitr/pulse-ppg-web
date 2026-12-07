@@ -1,14 +1,12 @@
-// The worker owns everything that talks to the core (design §4.3, D6): one thread, one clock. A camera session reads
-// frames through MediaStreamTrackProcessor on the transferred track (`camera-session.ts`); the same session code
-// replays a recording file without a camera (design §6.2).
+// The worker owns everything that talks to the core (design §4.3, D6): one thread, one clock. The camera reads frames
+// through MediaStreamTrackProcessor on the transferred track (`camera-session.ts`). Recordings are replayed outside
+// the app: `core/ppg-replay` (D32).
 
 /// <reference lib="webworker" />
 
 import initCore, { core_version, PpgCore } from "../../vendor/ppg-core/ppg_wasm.js";
 import wasmUrl from "../../vendor/ppg-core/ppg_wasm_bg.wasm?url";
-import type { DebugSnapshot } from "../core/codes";
-import { parseRecording, type SessionConfig } from "../session/recording";
-import { replayRecording } from "../session/replay";
+import type { SessionConfig } from "../session/recording";
 import { type CoreApi, SessionRunner } from "../session/runner";
 import { type CameraControl, type CameraHost, runCamera } from "./camera-session";
 import { LiveSession } from "./live-session";
@@ -17,26 +15,25 @@ import type { FromWorker, StopReason, ToWorker } from "./protocol";
 declare const self: DedicatedWorkerGlobalScope;
 
 const post = (m: FromWorker): void => self.postMessage(m);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let version = "";
-/** The running camera or replay: where stop and start requests go; its LiveSession is null between sessions. */
+/** The running camera: where stop requests and page notes go; its LiveSession is null between attempts. */
 let active: { stop(reason: StopReason): void; note?: CameraControl["note"]; session: LiveSession | null } | null = null;
 
-function newSession(config: SessionConfig, answerSettle: boolean): { core: PpgCore; session: LiveSession } {
+function newSession(config: SessionConfig): { core: PpgCore; session: LiveSession } {
   const core = new PpgCore();
   let session: LiveSession | null = null;
   const runner = new SessionRunner(core as CoreApi, config, {
-    answerSettle,
+    answerSettle: true,
     onEvent: (e) => session?.onEvent(e.type, e.value, e.t_s),
   });
-  session = new LiveSession(runner, post, () => JSON.parse(core.debug()) as DebugSnapshot);
+  session = new LiveSession(runner, post);
   return { core, session };
 }
 
 const cameraHost: CameraHost = {
   post,
-  newSession: (config) => newSession(config, true),
+  newSession,
   openReader: (track) => {
     if (typeof MediaStreamTrackProcessor === "undefined") throw new Error("MediaStreamTrackProcessor is missing");
     return new MediaStreamTrackProcessor({ track }).readable.getReader();
@@ -45,75 +42,6 @@ const cameraHost: CameraHost = {
     active = control ? { stop: control.stop, note: control.note, session } : null;
   },
 };
-
-async function runReplay(name: string, text: string, speed: number) {
-  const created = new Date().toISOString();
-  const rec = parseRecording(text);
-  const config: SessionConfig = {
-    model_id: "replay",
-    mode: "web_floating",
-    wb_locked: true,
-    linear_rgb: false,
-    ...rec.config,
-  };
-  const { core, session } = newSession(config, rec.emulated);
-  const runner = session.runner;
-  let stopped: StopReason | null = null;
-  active = {
-    stop: (reason) => {
-      stopped = reason;
-    },
-    session,
-  };
-  post({ type: "started", source: "replay", name });
-  const how = rec.emulated ? "emulated platform" : "recorded events";
-  session.note("platform", `replay ${name}: ${rec.frames.length} frames, ${how}`, null);
-  const startWall = performance.now();
-  const t0 = rec.frames[0].t_s;
-  let featuresStart = 0;
-  try {
-    const end = await replayRecording(
-      rec,
-      {
-        get ended() {
-          return runner.ended;
-        },
-        get lastFrameT() {
-          return runner.lastFrameT;
-        },
-        frame: (f) => session.frame(f, performance.now() - featuresStart),
-        event: (type, value) => runner.event(type, value),
-        eventAt: (tS, type, value) => runner.eventAt(tS, type, value),
-      },
-      {
-        pace: async (tS, i) => {
-          if (speed > 0) {
-            const wait = ((tS - t0) / speed) * 1000 - (performance.now() - startWall);
-            if (wait > 4) await sleep(wait);
-          } else if (i % 60 === 0) {
-            await sleep(0);
-          }
-          featuresStart = performance.now();
-        },
-        stopped: () => stopped !== null,
-      },
-    );
-    session.note("platform", `end: ${end}${stopped ? ` (${stopped})` : ""}`);
-  } catch (e) {
-    session.note("error", `${(e as Error).name}: ${(e as Error).message}`);
-    try {
-      if (!runner.ended && runner.lastFrameT !== null) runner.event("INTERRUPTED");
-    } catch {
-      // the core is broken; finish() records it
-    }
-  }
-  try {
-    session.finish("replay", { created, replay_of: name, emulated_source: rec.emulated, speed });
-  } finally {
-    core.free();
-    if (active?.session === session) active = null;
-  }
-}
 
 function busy(): boolean {
   if (!active) return false;
@@ -139,13 +67,6 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
         m.track.stop();
         active = null;
         post({ type: "error", message: `camera session: ${(e as Error).message}` });
-      });
-      break;
-    case "replay":
-      if (busy()) break;
-      void runReplay(m.name, m.text, m.speed).catch((e) => {
-        active = null;
-        post({ type: "error", message: (e as Error).message });
       });
       break;
   }

@@ -13,8 +13,7 @@ import { saveJson } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
-import { DebugPanel } from "./ui/debug-panel";
-import { byId, h, paintGrid } from "./ui/dom";
+import { byId, h } from "./ui/dom";
 import {
   DOCTOR_TEXT,
   FAILURE_SHORT,
@@ -75,18 +74,10 @@ const ui = {
   exportButton: byId<HTMLButtonElement>("export"),
   exportStatus: byId("export-status"),
   sessionList: byId<HTMLUListElement>("session-list"),
-  tools: byId("tools"),
-  debugToggle: byId<HTMLButtonElement>("debug-toggle"),
-  debug: byId("debug"),
-  replayFile: byId<HTMLInputElement>("replay-file"),
-  replaySpeed: byId<HTMLSelectElement>("replay-speed"),
-  liveGrid: byId("live-grid"),
-  version: byId("dbg-version"),
   announce: byId("announce"),
 };
 
 const wave = new WaveView(byId<HTMLCanvasElement>("wave"));
-const debug = new DebugPanel();
 const worker = new Worker(new URL("./worker/worker.ts", import.meta.url), { type: "module" });
 const send = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
 
@@ -97,7 +88,8 @@ let setupStream: MediaStream | null = null;
 let previewTrack: MediaStreamTrack | null = null;
 let wakeLock: WakeLockSentinel | null = null;
 let lastState: string | null = null;
-let replaying = false;
+/** Core version (for the journal and the report file). */
+let coreVersion = "";
 /** The camera is opening or running in the worker. */
 let cameraOn = false;
 /** The worker has the camera: page notes go to it (before that they wait in `pendingNotes`). */
@@ -131,21 +123,17 @@ function show(s: Screen): void {
   ui.home.hidden = s !== "home";
   ui.measure.hidden = s !== "measure";
   ui.result.hidden = s !== "result";
-  const aside = s === "home" || s === "result";
-  ui.history.hidden = !aside;
-  ui.tools.hidden = !aside;
-  ui.debug.hidden = !aside || !debug.open;
+  ui.history.hidden = !(s === "home" || s === "result");
   if (s === "measure") window.scrollTo(0, 0);
   updateButtons();
 }
 
 function updateButtons(): void {
-  const busy = cameraOn || replaying;
+  const busy = cameraOn;
   ui.start.disabled = !coreReady || !prefs || busy;
   ui.again.disabled = !coreReady || !prefs || busy;
   ui.settings.disabled = busy;
-  ui.replayFile.disabled = busy;
-  for (const b of ui.sessionList.querySelectorAll("button")) b.disabled = busy;
+  ui.exportButton.disabled = busy;
 }
 
 function showCameraLine(): void {
@@ -338,7 +326,7 @@ async function requestWakeLock(): Promise<string> {
 
 /** On a tap (D30): the gesture lets Safari give the camera, the torch and the wake lock. */
 async function startCamera(): Promise<void> {
-  if (cameraOn || replaying || !prefs) return;
+  if (cameraOn || !prefs) return;
   cameraOn = true;
   cameraSent = false;
   cancelled = false;
@@ -347,8 +335,6 @@ async function startCamera(): Promise<void> {
   pendingNotes.length = 0;
   pageNote("tap: measure");
   resetStage();
-  debug.reset();
-  ui.liveVideo.hidden = false;
   show("measure");
   // Both asked at once, inside the tap: the camera must not wait for the wake lock.
   const wakeAsked = requestWakeLock();
@@ -405,7 +391,6 @@ async function startCamera(): Promise<void> {
     page_log: [...pendingNotes],
   };
   pendingNotes.length = 0;
-  debug.showCamera({ camera: track.label, settings: track.getSettings() });
   if (cancelled) {
     track.stop();
     cameraOn = false;
@@ -422,18 +407,6 @@ async function startCamera(): Promise<void> {
     await releaseCapture();
     goHome(`Браузер не передал камеру в воркер: ${(e as Error).message}`);
   }
-}
-
-async function startReplay(name: string, text: string): Promise<void> {
-  if (cameraOn || replaying) return;
-  stopSetupPreview();
-  replaying = true;
-  cancelled = false;
-  ui.liveVideo.hidden = true;
-  resetStage();
-  debug.reset();
-  show("measure");
-  send({ type: "replay", name, text, speed: Number(ui.replaySpeed.value) });
 }
 
 /** Keeps a recording on the phone; a failure goes into the journal and, on home, above «Измерить». */
@@ -465,11 +438,9 @@ function onDone(result: SessionResult | null, recording: Recording): void {
   journal.add("session", summary(result, recording, restarting));
   const wasRestart = restarting;
   restarting = false;
-  if (!wasRestart) replaying = false;
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
   if (o.show) {
     showResult(result);
-    if (result) debug.showResult(result);
   } else if (!wasRestart) {
     goHome();
   }
@@ -493,7 +464,7 @@ async function exportAll(): Promise<void> {
       format: "pulse-ppg-bundle",
       version: 1,
       created,
-      core: ui.version.textContent,
+      core: coreVersion,
       user_agent: navigator.userAgent,
       screen: screenId,
       journal: journal.all(),
@@ -553,7 +524,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
   switch (m.type) {
     case "ready":
       coreReady = true;
-      ui.version.textContent = m.version;
+      coreVersion = m.version;
       journal.add("page", `page loaded; core ${m.version}; ${screenId}; ${navigator.userAgent}`);
       updateButtons();
       break;
@@ -562,12 +533,9 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       ui.fatal.textContent = `Ядро не загрузилось: ${m.message}`;
       break;
     case "started":
-      if (m.source === "camera") {
-        // a new attempt after a reset carries on the same screen: the dial and the wave restart quietly
-        resetStage();
-        debug.reset();
-      }
-      announce(m.source === "camera" ? "Замер начался" : `Проигрывание ${m.name}`);
+      // a new attempt after a reset carries on the same screen: the dial and the wave restart quietly
+      resetStage();
+      announce("Замер начался");
       break;
     case "restart":
       restarting = true;
@@ -578,7 +546,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       journal.add("camera", `camera off: ${m.reason}`);
       void releaseCapture().then(() => {
         updateButtons();
-        if (screenNow === "measure" && !replaying) {
+        if (screenNow === "measure") {
           const quiet = m.reason === "stopped by user" || m.reason === "page hidden";
           goHome(quiet ? "" : `Камера выключилась (${m.reason}). Попробуйте ещё раз.`);
         }
@@ -588,14 +556,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       wave.push(m.waves);
       showUpdate(m.update, m.beats);
       break;
-    case "grid":
-      paintGrid(ui.liveGrid, m.grid);
-      break;
-    case "debug":
-      if (debug.open) debug.showSnapshot(m.snapshot, m.stats);
-      break;
     case "log":
-      debug.addLog(m.entry);
       if (m.entry.kind !== "hint" && m.entry.kind !== "state" && !m.entry.text.startsWith("stats:")) {
         journal.add(m.entry.kind, m.entry.text);
       }
@@ -605,9 +566,8 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "error":
       pageNote(`worker error: ${m.message}`, "error");
-      if (cameraOn || replaying) {
+      if (cameraOn) {
         cameraOn = false;
-        replaying = false;
         void releaseCapture().then(() => goHome(m.message));
       }
       break;
@@ -617,9 +577,8 @@ worker.onerror = (e) => {
   ui.fatal.hidden = false;
   ui.fatal.textContent = `Ошибка воркера: ${e.message}`;
   journal.add("error", `worker: ${e.message}`);
-  if (cameraOn || replaying) {
+  if (cameraOn) {
     cameraOn = false;
-    replaying = false;
     void releaseCapture().then(() => goHome());
   }
 };
@@ -646,19 +605,9 @@ ui.stop.onclick = () => {
   pageNote("tap: cancel");
   cancelled = true;
   send({ type: "stop", reason: "user" });
-  if (!cameraSent && !replaying) goHome();
+  if (!cameraSent) goHome();
 };
 ui.exportButton.onclick = () => void exportAll();
-ui.debugToggle.onclick = () => {
-  const open = debug.toggle();
-  ui.debugToggle.setAttribute("aria-expanded", String(open));
-};
-ui.replayFile.onchange = async () => {
-  const file = ui.replayFile.files?.[0];
-  if (!file) return;
-  ui.replayFile.value = "";
-  await startReplay(file.name, await file.text());
-};
 
 showCameraLine();
 resetStage();
