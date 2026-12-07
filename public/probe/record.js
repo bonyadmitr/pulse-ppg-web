@@ -94,7 +94,7 @@ function showLive(s) {
   drawGrid(s.cells);
   const bad = (ok) => (ok ? "" : "  ←");
   $("live").textContent =
-    `${s.elapsed.toFixed(1)} / 30 с   ${s.fps.toFixed(0)} к/с\n` +
+    `${s.elapsed.toFixed(1)} / 50 с   ${s.fps.toFixed(0)} к/с\n` +
     `R ${s.r.toFixed(2)}  G ${s.g.toFixed(2)}  B ${s.b.toFixed(2)}${bad(s.r >= 0.3)}\n` +
     `R/G ${s.rg.toFixed(2)}${bad(s.rg > 1.6)}   R/B ${s.rb.toFixed(2)}${bad(s.rb > 1.6)}\n` +
     `засветка R ${(s.clip * 100).toFixed(1)} %${bad(s.clip <= 0.02)}\n` +
@@ -133,7 +133,7 @@ async function run() {
     worker.onerror = (e) => errors.push(`worker: ${e.message}`);
     const onHide = () => document.hidden && worker?.postMessage({ type: "hidden" });
     document.addEventListener("visibilitychange", onHide);
-    worker.postMessage({ type: "start", track, seconds: 30 }, [track]);
+    worker.postMessage({ type: "start", track, seconds: 50 }, [track]);
     const { type: _type, frames = [], events = [], ...meta } = await done;
     const out = meta;
     document.removeEventListener("visibilitychange", onHide);
