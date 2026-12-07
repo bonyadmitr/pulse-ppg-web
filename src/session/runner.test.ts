@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import { initSync, PpgCore, replay_summary } from "../../vendor/ppg-core/ppg_wasm.js";
 import { GRID_LEN, isTerminal } from "../core/codes";
 import { CELLS, roundFeature } from "../platform/features";
-import { frameGrid, parseRecording, type SessionConfig } from "./recording";
+import { parseRecording, type SessionConfig } from "./recording";
+import { replayRecording } from "./replay";
 import { type CoreApi, SETTLE_RESPONSE_S, SessionRunner } from "./runner";
 
 initSync({ module: readFileSync(new URL("../../vendor/ppg-core/ppg_wasm_bg.wasm", import.meta.url)) });
@@ -143,31 +144,54 @@ describe("SessionRunner with the core", () => {
     expect(summary.result_unrounded).toEqual(good.resultUnrounded);
   });
 
-  it("an app recording parsed back and replayed with its recorded events gives the same session", () => {
-    const rec = parseRecording(recordingJson(good.runner, good));
+  async function replayed(source: ReturnType<typeof run>) {
+    const rec = parseRecording(recordingJson(source.runner, source));
     expect(rec.emulated).toBe(false);
     const core = new PpgCore();
     const again = new SessionRunner(core as CoreApi, CONFIG, { answerSettle: false });
-    const grid = new Float64Array(GRID_LEN);
-    let ei = 0;
-    rec.frames.forEach((f, i) => {
-      while (ei < rec.events.length && rec.events[ei].before_frame === i) {
-        const e = rec.events[ei++];
-        again.eventAt(e.t_s, e.type, e.value);
-      }
-      again.frame({
-        tS: f.t_s,
-        grid: frameGrid(f, grid),
-        dropped: f.dropped_since_prev,
-        accel: f.accel_hp_g ?? Number.NaN,
-        torch: f.torch_level ?? Number.NaN,
-        lensId: f.lens_id,
-      });
-    });
-    expect(again.updates).toEqual(good.runner.updates);
-    expect(again.events).toEqual(good.runner.events);
-    expect(again.finish().result).toEqual(good.result);
+    const end = await replayRecording(rec, again);
+    const out = { again, end, result: again.finish().result };
     core.free();
+    return out;
+  }
+
+  it("an app recording replayed in the app (its recorded events) gives the same session", async () => {
+    const r = await replayed(good);
+    expect(r.end).toBe("session ended");
+    expect(r.again.updates).toEqual(good.runner.updates);
+    expect(r.again.events).toEqual(good.runner.events);
+    expect(r.result).toEqual(good.result);
+  });
+
+  it("a session stopped by the user replays without an extra INTERRUPTED", async () => {
+    const stopped = run({ seconds: 15, bpm: 72, fingerFrom: 1 });
+    expect(stopped.runner.events.at(-1)?.type).toBe("INTERRUPTED");
+    const r = await replayed(stopped);
+    expect(r.again.events).toEqual(stopped.runner.events);
+    expect(r.again.updates).toEqual(stopped.runner.updates);
+    expect(r.result).toEqual(stopped.result);
+  });
+
+  it("the frame that crashes the core is already in the recording", () => {
+    let n = 0;
+    const core: CoreApi = {
+      start: () => {},
+      push_frame: () => {
+        if (++n === 3) throw new Error("unreachable");
+        return new Float64Array([2, 0, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      },
+      push_event: () => {},
+      finalize: () => "{}",
+      finalize_unrounded: () => "{}",
+      state: () => 2,
+    };
+    const runner = new SessionRunner(core, CONFIG, { answerSettle: true });
+    const frames = synthFrames({ seconds: 1, bpm: 72, fingerFrom: 0 });
+    expect(() => {
+      for (const f of frames) runner.frame(f);
+    }).toThrow("unreachable");
+    expect(runner.frames).toHaveLength(3);
+    expect(runner.updates).toHaveLength(2);
   });
 
   it("finger lifted while settling: the pending lock answer is dropped and re-armed by the next SETTLE", () => {

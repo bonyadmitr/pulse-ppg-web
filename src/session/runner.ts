@@ -22,7 +22,8 @@ export interface CoreApi {
   push_event(tS: number, kind: number, value: number): void;
   finalize(): string;
   finalize_unrounded(): string;
-  debug(): string;
+  /** SessionState code (5 Completed, 6 Failed). */
+  state(): number;
 }
 
 /** Design §4.3: Safari has no exposure lock; EXPOSURE_LOCKED(0) follows SETTLE_EXPOSURE after 0.5 s. */
@@ -45,7 +46,6 @@ export interface RunnerOptions {
    *  replaying an app recording whose events are delivered as recorded. */
   answerSettle: boolean;
   onEvent?: (e: EventRecord) => void;
-  now?: () => number;
 }
 
 export interface SessionEnd {
@@ -82,14 +82,12 @@ export class SessionRunner {
   private terminal = false;
   private readonly grid32 = new Float32Array(GRID_LEN);
   private readonly meta = new Float64Array(META_LEN);
-  private readonly now: () => number;
 
   constructor(
     private readonly core: CoreApi,
     readonly config: SessionConfig,
     private readonly opts: RunnerOptions,
   ) {
-    this.now = opts.now ?? (() => performance.now());
     core.start(JSON.stringify(config));
   }
 
@@ -114,26 +112,28 @@ export class SessionRunner {
     this.deliver(tS, type, value);
   }
 
+  /** Recorded before the core sees it: an input that crashes the core is in the recording. */
   private deliver(tS: number, type: EventName, value: number): void {
-    this.core.push_event(tS, EVENTS[type], value);
     const e = { before_frame: this.frames.length, t_s: tS, type, value };
     this.events.push(e);
     this.opts.onEvent?.(e);
+    this.core.push_event(tS, EVENTS[type], value);
+    const s = this.core.state();
+    if (s === 5 || s === 6) this.terminal = true;
   }
 
   frame(f: FrameInput): CoreUpdate {
     for (const e of this.pending.splice(0)) this.deliver(f.tS, e.type, e.value);
-    const accel = f.accel;
     this.grid32.set(f.grid);
     this.meta.fill(Number.NaN);
     this.meta[0] = f.dropped;
-    this.meta[1] = accel;
+    this.meta[1] = f.accel;
     this.meta[7] = f.torch;
     this.meta[8] = f.lensId;
-    const t0 = this.now();
+    this.frames.push(frameRecord(f.tS, f.grid, f.dropped, f.accel, f.torch, f.lensId));
+    const t0 = performance.now();
     const u = decodeUpdate(this.core.push_frame(f.tS, this.grid32, this.meta));
-    this.coreMs.push(this.now() - t0);
-    this.frames.push(frameRecord(f.tS, f.grid, f.dropped, accel, f.torch, f.lensId));
+    this.coreMs.push(performance.now() - t0);
     this.updates.push(updateRecord(f.tS, u));
     this.lastT = f.tS;
     if (isTerminal(u.state)) this.terminal = true;

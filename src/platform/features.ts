@@ -124,10 +124,3 @@ export function gridFeatures(buf: Uint8Array, layout: readonly PlaneLayout[], d:
   }
   return out;
 }
-
-/** Mean R, G, B of the whole grid (for the live hint on the setup screen). */
-export function gridMean(grid: ArrayLike<number>): [number, number, number] {
-  const m: [number, number, number] = [0, 0, 0];
-  for (let c = 0; c < CELLS; c++) for (let k = 0; k < 3; k++) m[k] += grid[c * 3 + k] / CELLS;
-  return m;
-}

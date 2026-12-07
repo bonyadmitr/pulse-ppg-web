@@ -36,10 +36,6 @@ export class LiveSession {
     private readonly debug: () => DebugSnapshot,
   ) {}
 
-  get ended(): boolean {
-    return this.end !== null;
-  }
-
   private elapsed(t: number | null): number | null {
     return t === null || this.firstT === null ? null : r2(t - this.firstT);
   }

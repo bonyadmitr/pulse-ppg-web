@@ -192,12 +192,19 @@ function fillModels(): void {
   ui.model.value = prefs?.model ?? guessModel();
 }
 
+let setupPreviewCall = 0;
+
 async function startSetupPreview(): Promise<void> {
-  stopStream(setupStream);
-  setupStream = null;
+  stopSetupPreview();
+  const call = setupPreviewCall;
   try {
-    setupStream = await openCamera(ui.camera.value || null);
-    ui.setupVideo.srcObject = setupStream;
+    const stream = await openCamera(ui.camera.value || null);
+    if (call !== setupPreviewCall || ui.setup.hidden) {
+      stopStream(stream);
+      return;
+    }
+    setupStream = stream;
+    ui.setupVideo.srcObject = stream;
     await ui.setupVideo.play();
   } catch (e) {
     ui.setupError.hidden = false;
@@ -205,7 +212,9 @@ async function startSetupPreview(): Promise<void> {
   }
 }
 
+/** Also cancels a preview still being opened. */
 function stopSetupPreview(): void {
+  setupPreviewCall++;
   stopStream(setupStream);
   setupStream = null;
   ui.setupVideo.srcObject = null;
@@ -324,6 +333,13 @@ async function startMeasurement(): Promise<void> {
     app: import.meta.env.MODE,
   };
   debug.showCamera({ camera: track.label, settings: track.getSettings() });
+  if (startCancelled) {
+    track.stop();
+    await releaseCapture();
+    setPhase("idle");
+    resetStage();
+    return;
+  }
   try {
     send({ type: "camera", track, config, meta }, [track]);
   } catch (e) {
@@ -356,6 +372,7 @@ async function onDone(result: SessionResult | null, recording: Recording): Promi
   showResult(result);
   if (result) debug.showResult(result);
   setPhase("done");
+  if (recording.source !== "app") return;
   try {
     await putSession(id, recording);
   } catch (e) {
@@ -373,7 +390,7 @@ async function onSave(): Promise<void> {
     end_bpm: num(ui.refEnd),
     condition: ui.refCond.value,
   };
-  putSession(current.id, current.recording).catch(() => {});
+  if (current.recording.source === "app") putSession(current.id, current.recording).catch(() => {});
   const how = await saveRecording(current.recording);
   ui.saveStatus.textContent = how === "cancelled" ? "" : "Файл записи передан.";
 }
