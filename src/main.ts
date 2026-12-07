@@ -79,6 +79,7 @@ const ui = {
   exportButton: byId<HTMLButtonElement>("export"),
   exportStatus: byId("export-status"),
   clearButton: byId<HTMLButtonElement>("clear"),
+  siteVersion: byId("site-version"),
   sessionList: byId<HTMLUListElement>("session-list"),
   announce: byId("announce"),
 };
@@ -99,6 +100,7 @@ let ring = RING_START;
 let fingerAt: number | null = null;
 /** Core version (for the journal and the report file). */
 let coreVersion = "";
+declare const __SITE_VERSION__: string;
 /** The camera is opening or running in the worker. */
 let cameraOn = false;
 /** The worker has the camera: page notes go to it (before that they wait in `pendingNotes`). */
@@ -652,6 +654,11 @@ async function renderSessions(): Promise<void> {
   updateButtons();
 }
 
+/** The bottom line (D39): the site's version, so a reload shows whether Pages updated. */
+function showVersion(): void {
+  ui.siteVersion.textContent = `Версия ${__SITE_VERSION__}`;
+}
+
 // ----- worker -----
 
 worker.onmessage = (ev: MessageEvent<FromWorker>) => {
@@ -755,7 +762,8 @@ ui.stop.onclick = () => {
 ui.exportButton.onclick = () => void (report ? sendReport() : prepareReport());
 ui.clearButton.onclick = () => void clearData();
 window.addEventListener("pagehide", () => journal.flush());
-journal.add("page", `page opened; ${screenId}; ${navigator.userAgent}`);
+journal.add("page", `page opened; site ${__SITE_VERSION__}; ${screenId}; ${navigator.userAgent}`);
+showVersion();
 
 showCameraLine();
 resetStage();

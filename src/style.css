@@ -582,6 +582,12 @@ a:focus-visible {
   margin-top: 28px;
 }
 
+.site-version {
+  margin-top: 24px;
+  text-align: center;
+  font-size: 12px;
+}
+
 .session-list {
   list-style: none;
   margin: 0 0 8px;
