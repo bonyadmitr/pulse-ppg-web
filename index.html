@@ -68,10 +68,27 @@
       <svg class="howto" viewBox="0 0 200 150" aria-hidden="true">
         <defs>
           <radialGradient id="torch-glow">
-            <stop offset="0" stop-color="#ff3b5c" stop-opacity="0.75"/>
+            <stop offset="0" stop-color="#ff3b5c" stop-opacity="0.8"/>
             <stop offset="1" stop-color="#ff3b5c" stop-opacity="0"/>
           </radialGradient>
+          <radialGradient id="tip-light">
+            <stop offset="0" stop-color="#ff4d6a" stop-opacity="0.55"/>
+            <stop offset="1" stop-color="#ff4d6a" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="skin" gradientUnits="userSpaceOnUse" x1="55.7" y1="57.6" x2="104.3" y2="22.4">
+            <stop offset="0" stop-color="#b46a59"/>
+            <stop offset="0.22" stop-color="#dc947e"/>
+            <stop offset="0.55" stop-color="#f3bca6"/>
+            <stop offset="1" stop-color="#c27a67"/>
+          </linearGradient>
+          <linearGradient id="nail" gradientUnits="userSpaceOnUse" x1="78" y1="60" x2="99" y2="44">
+            <stop offset="0" stop-color="#e7ad9d"/>
+            <stop offset="0.6" stop-color="#f8d9cf"/>
+            <stop offset="1" stop-color="#e9b3a3"/>
+          </linearGradient>
+          <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4"/></filter>
           <clipPath id="howto-clip"><rect width="200" height="150"/></clipPath>
+          <clipPath id="finger-clip"><path d="M61.4 53.5 A23 23 0 0 1 98.6 26.5 Q124.1 57.4 172.3 121.3 L237.7 209.8 L192.3 242.6 L128.6 153 Q82.8 87.4 61.4 53.5 Z"/></clipPath>
         </defs>
         <g clip-path="url(#howto-clip)">
           <rect x="40" y="10" width="120" height="200" rx="26" class="phone"/>
@@ -79,11 +96,13 @@
           <circle cx="70" cy="40" r="12" class="lens"/>
           <circle cx="70" cy="66" r="12" class="lens"/>
           <circle cx="96" cy="36" r="5" class="flash"/>
-          <circle cx="80" cy="40" r="38" fill="url(#torch-glow)"/>
-          <line x1="80" y1="40" x2="196" y2="200" class="finger-edge"/>
-          <line x1="80" y1="40" x2="196" y2="200" class="finger"/>
-          <path d="M104 84 q10 -4 18 -12" class="crease"/>
-          <ellipse cx="89" cy="52" rx="11" ry="14" transform="rotate(-36 89 52)" class="nail"/>
+          <circle cx="80" cy="40" r="40" fill="url(#torch-glow)"/>
+          <path d="M61.4 53.5 A23 23 0 0 1 98.6 26.5 Q124.1 57.4 172.3 121.3 L237.7 209.8 L192.3 242.6 L128.6 153 Q82.8 87.4 61.4 53.5 Z" transform="translate(6 8)" fill="#000" opacity="0.45" filter="url(#soft)"/>
+          <path d="M61.4 53.5 A23 23 0 0 1 98.6 26.5 Q124.1 57.4 172.3 121.3 L237.7 209.8 L192.3 242.6 L128.6 153 Q82.8 87.4 61.4 53.5 Z" fill="url(#skin)"/>
+          <circle cx="76" cy="36" r="26" fill="url(#tip-light)" clip-path="url(#finger-clip)"/>
+          <path d="M126.1 83.2 Q115 87 106.7 97.2 M130 90.2 Q120.5 94 112.2 103.1" class="crease"/>
+          <ellipse cx="88.8" cy="52.1" rx="11.5" ry="14.5" transform="rotate(-36 88.8 52.1)" fill="url(#nail)" stroke="#c98a78" stroke-width="1"/>
+          <path d="M86 44 Q92 41 96 46" class="nail-shine"/>
         </g>
       </svg>
       <p>Слегка накройте подушечкой пальца камеру и вспышку, не давите</p>

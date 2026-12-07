@@ -422,32 +422,20 @@ a:focus-visible {
   fill: var(--amber);
 }
 
-.howto .finger-edge,
-.howto .finger {
-  stroke-linecap: round;
-}
-
-.howto .finger-edge {
-  stroke: #a9604f;
-  stroke-width: 50;
-}
-
-.howto .finger {
-  stroke: #e6a089;
-  stroke-width: 46;
-}
-
 .howto .crease {
   fill: none;
-  stroke: #c47f6c;
-  stroke-width: 2;
+  stroke: #b06a58;
+  stroke-width: 1.6;
   stroke-linecap: round;
+  opacity: 0.7;
 }
 
-.howto .nail {
-  fill: #f5cfc2;
-  stroke: #c98a78;
-  stroke-width: 1.5;
+.howto .nail-shine {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.55;
 }
 
 .measure.waiting .dial {
