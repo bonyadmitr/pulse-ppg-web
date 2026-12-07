@@ -49,9 +49,8 @@
     <header class="top">
       <button id="stop" type="button" class="link">Отмена</button>
       <span class="title">Замер</span>
-      <span id="elapsed" class="elapsed"></span>
     </header>
-    <div class="dial">
+    <div id="progress" class="dial" role="progressbar" aria-label="Чистый сигнал" aria-valuemin="0" aria-valuemax="18" aria-valuenow="0">
       <div class="lens-view"><video id="live-video" muted playsinline></video></div>
       <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
         <circle class="track" cx="100" cy="100" r="94"/>
@@ -67,9 +66,6 @@
       </div>
     </div>
     <p id="state" class="state-line">Включаю камеру</p>
-    <div class="progress" role="progressbar" aria-label="Чистый сигнал" aria-valuemin="0" aria-valuemax="18" aria-valuenow="0" id="progress">
-      <span id="clean">0 из 18 с чистого сигнала</span>
-    </div>
     <p id="hint" class="hint-line"></p>
   </section>
 
@@ -79,24 +75,15 @@
     <p id="r-quality" class="r-quality"></p>
     <div id="r-notes" class="r-notes"></div>
     <button id="again" type="button" class="primary big">Измерить снова</button>
-    <details class="reference">
-      <summary>Сверка с часами</summary>
-      <div class="fields">
-        <label class="field">Часы в начале, уд/мин <input id="ref-start" type="number" inputmode="numeric" min="30" max="230"></label>
-        <label class="field">Часы в конце, уд/мин <input id="ref-end" type="number" inputmode="numeric" min="30" max="230"></label>
-        <label class="field">Условие <select id="ref-cond"><option>покой</option><option>после нагрузки</option><option>другое</option></select></label>
-      </div>
-    </details>
-    <button id="save" type="button" class="secondary">Сохранить запись</button>
-    <p id="save-status" class="fine" role="status"></p>
     <p id="r-doctor" class="fine doctor"></p>
   </section>
 
   <section id="history" class="history" hidden aria-labelledby="history-title">
     <h2 id="history-title">Прошлые замеры</h2>
     <ul id="session-list" class="session-list"></ul>
-    <p class="fine">Хранятся последние 10 замеров на этом телефоне. Safari может их стереть — нужную запись сохраните
-      файлом.</p>
+    <button id="export" type="button" class="secondary">Отправить журнал и замеры</button>
+    <p id="export-status" class="fine" role="status"></p>
+    <p class="fine">Один файл: журнал приложения и последние 10 замеров с этого телефона.</p>
   </section>
 
   <details id="tools" class="tools" hidden>

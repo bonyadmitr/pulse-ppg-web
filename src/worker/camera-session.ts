@@ -220,7 +220,7 @@ export async function runCamera(
     host.setControl(control, session);
     host.post({ type: "started", source: "camera", name: String(meta.camera_label ?? "") });
     for (const n of cameraNotes) session.note(n.kind, n.text, null);
-    session.note("platform", `session start; torch: ${torchResult}, on now: ${torchOn(track)}`, null);
+    session.note("platform", `attempt start; torch ${torchResult}, on: ${torchOn(track)}`, null);
     if (torchResult !== "ok") session.runner.event("TORCH_UNAVAILABLE");
   };
 

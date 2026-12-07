@@ -12,7 +12,7 @@ const TICK_S = 0.1;
 const GRID_S = 0.2;
 const DEBUG_S = 1;
 /** Every this many debug seconds the frame statistics also go into the journal of the recording. */
-const STATS_LOG_EVERY = 5;
+const STATS_LOG_EVERY = 10;
 
 const r2 = (v: number): number => Math.round(v * 100) / 100;
 

@@ -38,10 +38,6 @@ export const FAILURE_TEXT: Record<FailureReason, string> = {
   low_quality: "Сигнал слишком неровный для итога. Попробуйте ещё раз и держите палец неподвижно.",
 };
 
-/** D22: the finger was gone > 2 s and the measurement went back to waiting. */
-export const RESET_TEXT = "Палец убран, замер сброшен — положите палец снова";
-/** After that reset, until the new attempt has clean time. */
-export const RESTARTED_TEXT = "Замер идёт заново — палец отрывался";
 /** Measuring, but the core has no pulse yet (no live number). */
 export const SEARCHING_TEXT = "Ищу пульс — держите палец неподвижно, не давите";
 /** A failed measurement in the list of previous ones. */

@@ -6,9 +6,10 @@
 
 import "./style.css";
 import { cameraSupported, describeError, listCameras, openCamera, preferredCamera, stopStream } from "./app/camera";
+import { Journal } from "./app/journal";
 import { outcomeOf } from "./app/outcome";
 import { loadPrefs, type Prefs, savePrefs } from "./app/prefs";
-import { saveRecording } from "./app/save";
+import { saveJson } from "./app/save";
 import { getRecording, listSessions, putSession } from "./app/store";
 import type { CoreUpdate, SessionResult } from "./core/codes";
 import type { Recording, SessionConfig } from "./session/recording";
@@ -19,8 +20,6 @@ import {
   FAILURE_SHORT,
   HINT_TEXT,
   QUALITY_TEXT,
-  RESET_TEXT,
-  RESTARTED_TEXT,
   resultView,
   SEARCHING_TEXT,
   STATE_TEXT,
@@ -31,13 +30,15 @@ import type { FromWorker, ToWorker } from "./worker/protocol";
 type Screen = "setup" | "home" | "measure" | "result";
 
 const pageErrors: string[] = [];
+/** The journal across measurements (D31): everything here, also what happens between measurements. */
+const journal = new Journal();
 window.addEventListener("error", (e) => {
   pageErrors.push(String(e.message));
-  pageNote(`page error: ${e.message}`);
+  pageNote(`page error: ${e.message}`, "error");
 });
 window.addEventListener("unhandledrejection", (e) => {
   pageErrors.push(String(e.reason));
-  pageNote(`unhandled rejection: ${String(e.reason)}`);
+  pageNote(`unhandled rejection: ${String(e.reason)}`, "error");
 });
 
 const ui = {
@@ -56,13 +57,11 @@ const ui = {
   measure: byId("measure"),
   stop: byId<HTMLButtonElement>("stop"),
   state: byId("state"),
-  elapsed: byId("elapsed"),
   liveVideo: byId<HTMLVideoElement>("live-video"),
   arc: byId("ring-arc") as unknown as SVGCircleElement,
   heart: byId("heart"),
   bpm: byId("bpm"),
   progress: byId("progress"),
-  clean: byId("clean"),
   hint: byId("hint"),
   result: byId("result"),
   resultTitle: byId("result-title"),
@@ -72,12 +71,9 @@ const ui = {
   rNotes: byId("r-notes"),
   rDoctor: byId("r-doctor"),
   again: byId<HTMLButtonElement>("again"),
-  refStart: byId<HTMLInputElement>("ref-start"),
-  refEnd: byId<HTMLInputElement>("ref-end"),
-  refCond: byId<HTMLSelectElement>("ref-cond"),
-  save: byId<HTMLButtonElement>("save"),
-  saveStatus: byId("save-status"),
   history: byId("history"),
+  exportButton: byId<HTMLButtonElement>("export"),
+  exportStatus: byId("export-status"),
   sessionList: byId<HTMLUListElement>("session-list"),
   tools: byId("tools"),
   debugToggle: byId<HTMLButtonElement>("debug-toggle"),
@@ -101,7 +97,6 @@ let setupStream: MediaStream | null = null;
 let previewTrack: MediaStreamTrack | null = null;
 let wakeLock: WakeLockSentinel | null = null;
 let lastState: string | null = null;
-let current: { id: string; recording: Recording } | null = null;
 let replaying = false;
 /** The camera is opening or running in the worker. */
 let cameraOn = false;
@@ -109,25 +104,21 @@ let cameraOn = false;
 let cameraSent = false;
 /** «Отмена» or the page hidden while the camera was being opened, or «Отмена» during the measurement. */
 let cancelled = false;
-/** The last measurement was reset (finger gone > 2 s, D22): shown until the new attempt has clean time. */
-let resetNotice = false;
 /** The worker announced a reset: the next `done` is that attempt, the next `started` the new one (D29). */
 let restarting = false;
 let cameraLabels: string[] = [];
 const pendingNotes: { t: string; text: string }[] = [];
-/** Elapsed seconds of the attempt when the core entered MEASURING (null outside it). */
-let measuringSince: number | null = null;
-/** The reset text stays this long into the new attempt's measuring at most (then the real state). */
-const RESTARTED_SHOW_S = 5;
 /** The chosen camera was not available: said in the hint line whenever the core has no hint. */
 let cameraWarning = "";
 
 const screenId = `${screen.width}x${screen.height}@${window.devicePixelRatio}`;
 
-/** A page event for the journal of the recording (design §6.1): taps, visibility, wake lock, camera opening. */
-function pageNote(text: string): void {
+/** A page event (design §6.1): into the general journal, and into the running recording's journal (or the next
+ *  camera's `page_log` until the worker has the camera). */
+function pageNote(text: string, kind = "page"): void {
+  journal.add(kind, text);
   if (cameraOn && cameraSent) send({ type: "note", kind: "page", text });
-  else pendingNotes.push({ t: new Date().toISOString(), text });
+  else if (cameraOn) pendingNotes.push({ t: new Date().toISOString(), text });
 }
 
 function announce(text: string): void {
@@ -165,13 +156,10 @@ function resetStage(): void {
   ui.state.textContent = STATE_TEXT.PREPARING;
   showBpm(0);
   ui.hint.textContent = "";
-  ui.elapsed.textContent = "";
   ui.heart.classList.remove("on");
   showProgress(0, 18);
   wave.clear();
   lastState = null;
-  resetNotice = false;
-  measuringSince = null;
 }
 
 function showProgress(clean: number, target: number): void {
@@ -180,7 +168,6 @@ function showProgress(clean: number, target: number): void {
   ui.arc.style.opacity = share > 0 ? "1" : "0";
   ui.progress.setAttribute("aria-valuenow", clean.toFixed(1));
   ui.progress.setAttribute("aria-valuemax", String(target));
-  ui.clean.textContent = `${clean.toFixed(0)} из ${target} с чистого сигнала`;
 }
 
 function showBpm(bpm: number): void {
@@ -188,23 +175,17 @@ function showBpm(bpm: number): void {
   ui.bpm.classList.toggle("empty", bpm <= 0);
 }
 
-/** The line under the dial: the reset while it is news, then whether the core has found the pulse. */
-function stateLine(u: CoreUpdate, elapsed: number): string {
-  if (u.state !== "MEASURING") {
-    measuringSince = null;
-    if (!resetNotice) return STATE_TEXT[u.state];
-    return u.state === "SETTLING" ? RESTARTED_TEXT : RESET_TEXT;
-  }
-  measuringSince ??= elapsed;
-  if (resetNotice && u.cleanS <= 0 && elapsed - measuringSince < RESTARTED_SHOW_S) return RESTARTED_TEXT;
-  resetNotice = false;
+/** The line under the dial: the core's state; while measuring, whether it has found the pulse. A reset (finger gone
+ *  > 2 s) is not told — the measurement simply goes on (D31); the journal has it. */
+function stateLine(u: CoreUpdate): string {
+  if (u.state !== "MEASURING") return STATE_TEXT[u.state];
   return u.liveBpm > 0 ? STATE_TEXT.MEASURING : SEARCHING_TEXT;
 }
 
-function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
-  if (lastState === "MEASURING" && u.state === "WAITING_FINGER") resetNotice = true;
+function showUpdate(u: CoreUpdate, beats: number): void {
+  if (u.state !== lastState) journal.add("state", u.state);
   lastState = u.state;
-  const text = stateLine(u, elapsed);
+  const text = stateLine(u);
   if (text !== ui.state.textContent) {
     ui.state.textContent = text;
     announce(text);
@@ -212,7 +193,6 @@ function showUpdate(u: CoreUpdate, elapsed: number, beats: number): void {
   showBpm(u.liveBpm);
   ui.heart.classList.toggle("on", u.liveBpm > 0);
   ui.hint.textContent = HINT_TEXT[u.hint] || cameraWarning;
-  ui.elapsed.textContent = `${elapsed.toFixed(0)} с`;
   if (Number.isFinite(u.cleanS)) showProgress(u.cleanS, u.targetS);
   if (beats > 0) {
     ui.heart.classList.add("beat");
@@ -225,18 +205,40 @@ function showResult(r: SessionResult | null): void {
   const ok = r?.status === "completed";
   ui.result.classList.toggle("failed", !ok);
   ui.resultTitle.textContent = ok ? "Итог" : "Замер не удался";
-  ui.rBpm.textContent = v.headline;
   ui.rUnit.hidden = !ok;
   ui.rQuality.textContent = v.quality;
   ui.rQuality.className = `r-quality ${r?.quality ?? ""}`;
   ui.rNotes.replaceChildren(...v.notes.map((n) => h("p", {}, n)));
   ui.rDoctor.textContent = DOCTOR_TEXT;
-  ui.refStart.value = "";
-  ui.refEnd.value = "";
-  ui.saveStatus.textContent = "";
   show("result");
+  reveal(ok ? r.pulse_bpm : null, v.headline);
   announce(ok ? `Пульс ${v.headline} ударов в минуту. ${v.quality}. ${v.notes.join(" ")}` : v.notes.join(" "));
 }
+
+const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+let countFrame = 0;
+
+/** The result arrives (D31): the screen rises in, the number counts up to the pulse with an easing. */
+function reveal(bpm: number | null, headline: string): void {
+  cancelAnimationFrame(countFrame);
+  ui.result.classList.remove("reveal");
+  void ui.result.offsetWidth; // restart the CSS animation
+  ui.result.classList.add("reveal");
+  if (bpm === null || reducedMotion?.matches) {
+    ui.rBpm.textContent = headline;
+    return;
+  }
+  const t0 = performance.now();
+  const step = (now: number) => {
+    const k = Math.min(1, (now - t0) / COUNT_MS);
+    ui.rBpm.textContent = String(Math.round(bpm * (1 - (1 - k) ** 3)));
+    if (k < 1) countFrame = requestAnimationFrame(step);
+  };
+  ui.rBpm.textContent = "0";
+  countFrame = requestAnimationFrame(step);
+}
+
+const COUNT_MS = 900;
 
 /** Back home after a camera that ended without a result; `why` (if any) is shown above «Измерить». */
 function goHome(why = ""): void {
@@ -434,53 +436,76 @@ async function startReplay(name: string, text: string): Promise<void> {
   send({ type: "replay", name, text, speed: Number(ui.replaySpeed.value) });
 }
 
-/** Keeps a recording on the phone; a failure is said on the result screen (`shown`) or above «Измерить». */
-function store(recording: Recording, id: string, shown: boolean): void {
+/** Keeps a recording on the phone; a failure goes into the journal and, on home, above «Измерить». */
+function store(recording: Recording, id: string): void {
   putSession(id, recording)
     .then(renderSessions)
     .catch((e) => {
-      const text = `Запись не сохранилась на телефоне (${(e as Error).name}) — сохраните её файлом.`;
-      pageNote(text);
-      if (shown) ui.saveStatus.textContent = text;
-      else if (screenNow === "home") goHome(text);
+      const text = `Запись не сохранилась на телефоне (${(e as Error).name}).`;
+      pageNote(text, "error");
+      if (screenNow === "home") goHome(text);
     });
+}
+
+/** One line of the general journal per finished attempt. */
+function summary(result: SessionResult | null, recording: Recording, restart: boolean): string {
+  const frames = recording.input.frames.length;
+  const what = !result
+    ? "no result (core error)"
+    : result.status === "completed"
+      ? `completed ${result.pulse_bpm} ${result.quality}`
+      : `failed ${result.failure_reason}`;
+  const clean = result ? `, clean ${Number(result.clean_seconds).toFixed(1)} s` : "";
+  return `${recording.source} attempt ${recording.created}: ${what}${clean}, ${frames} frames${restart ? ", reset (finger gone > 2 s)" : ""}`;
 }
 
 function onDone(result: SessionResult | null, recording: Recording): void {
   if (recording.source === "app") recording.errors_page = pageErrors.splice(0);
   const o = outcomeOf(recording, { restart: restarting, cancelled });
+  journal.add("session", summary(result, recording, restarting));
   const wasRestart = restarting;
   restarting = false;
   if (!wasRestart) replaying = false;
   const id = `${recording.created}-${Math.random().toString(36).slice(2, 7)}`;
   if (o.show) {
-    current = { id: o.store ? id : "", recording };
     showResult(result);
     if (result) debug.showResult(result);
   } else if (!wasRestart) {
     goHome();
   }
-  if (o.store) store(recording, id, o.show);
+  if (o.store) store(recording, id);
 }
 
-/** The watch readings go into the stored recording as they are typed. */
-function storeReference(): void {
-  if (!current?.id) return;
-  const num = (el: HTMLInputElement) => (Number.isFinite(el.valueAsNumber) ? el.valueAsNumber : null);
-  current.recording.reference = {
-    device: "Apple Watch",
-    start_bpm: num(ui.refStart),
-    end_bpm: num(ui.refEnd),
-    condition: ui.refCond.value,
-  };
-  putSession(current.id, current.recording).catch(() => {});
-}
-
-async function onSave(): Promise<void> {
-  if (!current) return;
-  storeReference();
-  const how = await saveRecording(current.recording);
-  ui.saveStatus.textContent = how === "cancelled" ? "" : "Файл записи передан.";
+/** One file to send (D31): the general journal and every stored recording. */
+async function exportAll(): Promise<void> {
+  ui.exportButton.disabled = true;
+  ui.exportStatus.textContent = "Собираю файл…";
+  try {
+    const metas = await listSessions().catch(() => []);
+    const recordings = [];
+    for (const m of metas) {
+      const rec = await getRecording(m.id).catch(() => null);
+      if (rec) recordings.push(rec);
+    }
+    pageNote(`export: journal ${journal.all().length} lines, ${recordings.length} recordings`);
+    const created = new Date().toISOString();
+    const how = await saveJson(`ppg-journal-${created.replace(/[:.]/g, "-")}.json`, {
+      format: "pulse-ppg-bundle",
+      version: 1,
+      created,
+      core: ui.version.textContent,
+      user_agent: navigator.userAgent,
+      screen: screenId,
+      journal: journal.all(),
+      recordings,
+    });
+    ui.exportStatus.textContent = how === "cancelled" ? "" : "Файл передан.";
+  } catch (e) {
+    ui.exportStatus.textContent = `Не получилось: ${(e as Error).message}`;
+    pageNote(`export failed: ${(e as Error).message}`, "error");
+  } finally {
+    ui.exportButton.disabled = false;
+  }
 }
 
 // ----- stored sessions -----
@@ -514,20 +539,8 @@ async function renderSessions(): Promise<void> {
         minute: "2-digit",
       });
       const [bpm, note] = outcome(m);
-      const save = h("button", { type: "button" }, "Файл");
-      const play = h("button", { type: "button", "aria-label": "Проиграть запись" }, "▶");
-      save.onclick = async () => {
-        const rec = await getRecording(m.id);
-        if (!rec) return;
-        const how = await saveRecording(rec);
-        if (how === "downloaded") save.textContent = "Скачано";
-      };
-      play.onclick = async () => {
-        const rec = await getRecording(m.id);
-        if (rec) await startReplay(`${m.source} ${m.created}`, JSON.stringify(rec));
-      };
       const what = h("span", { class: "what" }, ...(bpm ? [h("b", {}, bpm)] : []), h("span", {}, note));
-      return h("li", {}, h("span", { class: "when" }, when), what, play, save);
+      return h("li", {}, h("span", { class: "when" }, when), what);
     }),
   );
   updateButtons();
@@ -541,6 +554,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     case "ready":
       coreReady = true;
       ui.version.textContent = m.version;
+      journal.add("page", `page loaded; core ${m.version}; ${screenId}; ${navigator.userAgent}`);
       updateButtons();
       break;
     case "fatal":
@@ -549,22 +563,19 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "started":
       if (m.source === "camera") {
-        const reset = resetNotice;
+        // a new attempt after a reset carries on the same screen: the dial and the wave restart quietly
         resetStage();
-        resetNotice = reset;
-        ui.state.textContent = reset ? RESET_TEXT : STATE_TEXT.PREPARING;
         debug.reset();
       }
       announce(m.source === "camera" ? "Замер начался" : `Проигрывание ${m.name}`);
       break;
     case "restart":
       restarting = true;
-      resetNotice = true;
-      ui.state.textContent = RESET_TEXT;
       break;
     case "camera-end":
       cameraOn = false;
       cameraSent = false;
+      journal.add("camera", `camera off: ${m.reason}`);
       void releaseCapture().then(() => {
         updateButtons();
         if (screenNow === "measure" && !replaying) {
@@ -575,7 +586,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "tick":
       wave.push(m.waves);
-      showUpdate(m.update, m.elapsed, m.beats);
+      showUpdate(m.update, m.beats);
       break;
     case "grid":
       paintGrid(ui.liveGrid, m.grid);
@@ -585,12 +596,15 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       break;
     case "log":
       debug.addLog(m.entry);
+      if (m.entry.kind !== "hint" && m.entry.kind !== "state" && !m.entry.text.startsWith("stats:")) {
+        journal.add(m.entry.kind, m.entry.text);
+      }
       break;
     case "done":
       onDone(m.result, m.recording);
       break;
     case "error":
-      pageNote(`worker error: ${m.message}`);
+      pageNote(`worker error: ${m.message}`, "error");
       if (cameraOn || replaying) {
         cameraOn = false;
         replaying = false;
@@ -602,6 +616,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
 worker.onerror = (e) => {
   ui.fatal.hidden = false;
   ui.fatal.textContent = `Ошибка воркера: ${e.message}`;
+  journal.add("error", `worker: ${e.message}`);
   if (cameraOn || replaying) {
     cameraOn = false;
     replaying = false;
@@ -613,6 +628,7 @@ worker.onerror = (e) => {
 
 document.addEventListener("visibilitychange", () => {
   pageNote(`visibility: ${document.visibilityState}`);
+  if (document.hidden) journal.flush();
   if (document.hidden && cameraOn) {
     cancelled = true;
     send({ type: "stop", reason: "hidden" });
@@ -632,9 +648,7 @@ ui.stop.onclick = () => {
   send({ type: "stop", reason: "user" });
   if (!cameraSent && !replaying) goHome();
 };
-ui.save.onclick = () => void onSave();
-for (const el of [ui.refStart, ui.refEnd]) el.oninput = storeReference;
-ui.refCond.onchange = storeReference;
+ui.exportButton.onclick = () => void exportAll();
 ui.debugToggle.onclick = () => {
   const open = debug.toggle();
   ui.debugToggle.setAttribute("aria-expanded", String(open));

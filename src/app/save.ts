@@ -8,9 +8,12 @@ export function fileName(rec: Recording): string {
   return `ppg-${rec.source}-${model}-${rec.created.replace(/[:.]/g, "-")}.json`;
 }
 
-export async function saveRecording(rec: Recording): Promise<"shared" | "downloaded" | "cancelled"> {
-  const name = fileName(rec);
-  const blob = new Blob([JSON.stringify(rec)], { type: "application/json" });
+export function saveRecording(rec: Recording): Promise<"shared" | "downloaded" | "cancelled"> {
+  return saveJson(fileName(rec), rec);
+}
+
+export async function saveJson(name: string, value: unknown): Promise<"shared" | "downloaded" | "cancelled"> {
+  const blob = new Blob([JSON.stringify(value)], { type: "application/json" });
   const file = new File([blob], name, { type: "application/json" });
   if (navigator.canShare?.({ files: [file] })) {
     try {
