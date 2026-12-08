@@ -60,59 +60,71 @@ export const roundFeature = (v: number): number => Math.round(v * 1e6) / 1e6;
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 
 /**
+ * Reader of one pixel of a frame copied with `VideoFrame.copyTo` (`layout` = its result): R, G, B (0..1, encoded
+ * values, clamped) of pixel (x, y) into `out`.
+ */
+export function rgbReader(
+  buf: Uint8Array,
+  layout: readonly PlaneLayout[],
+  d: FrameDesc,
+): (x: number, y: number, out: Float64Array) => void {
+  const { format } = d;
+  if (!isSupportedFormat(format)) throw new Error(`unsupported frame format ${format}`);
+  const p0 = layout[0];
+  if (format === "NV12" || format === "I420") {
+    const conv = yuvConversion(d.matrix, d.fullRange);
+    const nv12 = format === "NV12";
+    return (x, y, out) => {
+      const Y = buf[p0.offset + y * p0.stride + x];
+      let U: number;
+      let V: number;
+      if (nv12) {
+        const o = layout[1].offset + (y >> 1) * layout[1].stride + (x >> 1) * 2;
+        U = buf[o];
+        V = buf[o + 1];
+      } else {
+        U = buf[layout[1].offset + (y >> 1) * layout[1].stride + (x >> 1)];
+        V = buf[layout[2].offset + (y >> 1) * layout[2].stride + (x >> 1)];
+      }
+      const yf = conv.fullRange ? Y / 255 : (Y - 16) / 219;
+      const cb = conv.fullRange ? (U - 128) / 255 : (U - 128) / 224;
+      const cr = conv.fullRange ? (V - 128) / 255 : (V - 128) / 224;
+      out[0] = clamp01(yf + conv.kr * cr);
+      out[1] = clamp01(yf - conv.kgb * cb - conv.kgr * cr);
+      out[2] = clamp01(yf + conv.kb * cb);
+    };
+  }
+  const bgr = format === "BGRA" || format === "BGRX";
+  return (x, y, out) => {
+    const o = p0.offset + y * p0.stride + x * 4;
+    out[0] = buf[o + (bgr ? 2 : 0)] / 255;
+    out[1] = buf[o + 1] / 255;
+    out[2] = buf[o + (bgr ? 0 : 2)] / 255;
+  };
+}
+
+/**
  * Grid features of one frame copied with `VideoFrame.copyTo` (`layout` = its result). Returns the core's GridArray
  * layout as float64, already rounded by `roundFeature`: cell_rgb 16x3 (row-major, row 0 on top), cell_clip 16x2.
  */
 export function gridFeatures(buf: Uint8Array, layout: readonly PlaneLayout[], d: FrameDesc): Float64Array {
-  const { format, width: w, height: h } = d;
-  if (!isSupportedFormat(format)) throw new Error(`unsupported frame format ${format}`);
+  const { width: w, height: h } = d;
+  const read = rgbReader(buf, layout, d);
   if (w < GRID_SIDE * STEP_PX || h < GRID_SIDE * STEP_PX) throw new Error(`frame ${w}x${h} too small`);
-  const yuv = format === "NV12" || format === "I420";
-  const conv = yuvConversion(d.matrix, d.fullRange);
-  const bgr = format === "BGRA" || format === "BGRX";
   const sum = new Float64Array(CELLS * 3);
   const clip = new Float64Array(CELLS * 2);
   const count = new Float64Array(CELLS);
-  const p0 = layout[0];
+  const rgb = new Float64Array(3);
   for (let y = 0; y < h; y += STEP_PX) {
     const rowBase = Math.min(GRID_SIDE - 1, Math.floor((y * GRID_SIDE) / h)) * GRID_SIDE;
     for (let x = 0; x < w; x += STEP_PX) {
-      let r: number;
-      let g: number;
-      let b: number;
-      if (yuv) {
-        const Y = buf[p0.offset + y * p0.stride + x];
-        let U: number;
-        let V: number;
-        if (format === "NV12") {
-          const o = layout[1].offset + (y >> 1) * layout[1].stride + (x >> 1) * 2;
-          U = buf[o];
-          V = buf[o + 1];
-        } else {
-          U = buf[layout[1].offset + (y >> 1) * layout[1].stride + (x >> 1)];
-          V = buf[layout[2].offset + (y >> 1) * layout[2].stride + (x >> 1)];
-        }
-        const yf = conv.fullRange ? Y / 255 : (Y - 16) / 219;
-        const cb = conv.fullRange ? (U - 128) / 255 : (U - 128) / 224;
-        const cr = conv.fullRange ? (V - 128) / 255 : (V - 128) / 224;
-        r = yf + conv.kr * cr;
-        g = yf - conv.kgb * cb - conv.kgr * cr;
-        b = yf + conv.kb * cb;
-      } else {
-        const o = p0.offset + y * p0.stride + x * 4;
-        r = buf[o + (bgr ? 2 : 0)] / 255;
-        g = buf[o + 1] / 255;
-        b = buf[o + (bgr ? 0 : 2)] / 255;
-      }
-      r = clamp01(r);
-      g = clamp01(g);
-      b = clamp01(b);
+      read(x, y, rgb);
       const c = rowBase + Math.min(GRID_SIDE - 1, Math.floor((x * GRID_SIDE) / w));
-      sum[c * 3] += r;
-      sum[c * 3 + 1] += g;
-      sum[c * 3 + 2] += b;
-      if (r >= CLIP) clip[c * 2]++;
-      if (g >= CLIP) clip[c * 2 + 1]++;
+      sum[c * 3] += rgb[0];
+      sum[c * 3 + 1] += rgb[1];
+      sum[c * 3 + 2] += rgb[2];
+      if (rgb[0] >= CLIP) clip[c * 2]++;
+      if (rgb[1] >= CLIP) clip[c * 2 + 1]++;
       count[c]++;
     }
   }

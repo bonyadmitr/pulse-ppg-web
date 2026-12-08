@@ -6,8 +6,9 @@
 // frame 1 s), a stop or a broken frame end the camera too. The host (worker.ts) gives the core and the frame reader,
 // so the safety logic runs in tests with a fake track and fake timers.
 
+import { BRIGHT_STEP_PX, type BrightSample, BrightShare } from "../platform/bright-share";
 import { DropCounter } from "../platform/drops";
-import { type FrameDesc, gridFeatures, isSupportedFormat, yuvConversion } from "../platform/features";
+import { type FrameDesc, gridFeatures, isSupportedFormat, roundFeature, yuvConversion } from "../platform/features";
 import type { SessionConfig } from "../session/recording";
 import type { SessionEnd } from "../session/runner";
 import type { LiveSession } from "./live-session";
@@ -68,8 +69,17 @@ function frameDesc(frame: VideoFrame): FrameDesc {
   };
 }
 
+/** The bright-share signal of the frames of `input.frames`, index for index (diagnostics; the core never sees it). */
+interface BrightSeries {
+  step_px: number;
+  share: number[];
+  thr: number[];
+  mean_v: number[];
+}
+
 interface Current {
   core: { free(): void };
+  bright: BrightSeries;
   session: LiveSession;
   /** Dropped frames counted from this session's first frame (design §4.4: platform state per measurement). */
   drops: DropCounter;
@@ -198,8 +208,10 @@ export async function runCamera(
     }
     if (ended) return;
     const { core, session } = host.newSession({ ...config, wb_locked: wb === "ok" });
+    const bright: BrightSeries = { step_px: BRIGHT_STEP_PX, share: [], thr: [], mean_v: [] };
     const info: Record<string, unknown> = {
       ...meta,
+      bright_share: bright,
       created: new Date().toISOString(),
       capabilities: caps,
       wb_manual: wb,
@@ -208,6 +220,7 @@ export async function runCamera(
     };
     cur = {
       core,
+      bright,
       session,
       drops: new DropCounter(),
       info,
@@ -274,6 +287,7 @@ export async function runCamera(
   try {
     reader = host.openReader(track);
     let buf = new Uint8Array(0);
+    const brightShare = new BrightShare();
     let desc: FrameDesc | null = null;
     let info: Record<string, unknown> = {};
     let why = "camera stream ended";
@@ -286,6 +300,7 @@ export async function runCamera(
       }
       const t0 = performance.now();
       let grid: Float64Array;
+      let bright: BrightSample;
       const tS = frame.timestamp / 1e6;
       try {
         const d = frameDesc(frame);
@@ -305,6 +320,7 @@ export async function runCamera(
         if (buf.length < size) buf = new Uint8Array(size);
         const layout = await frame.copyTo(buf);
         grid = gridFeatures(buf, layout, desc);
+        bright = brightShare.push(buf, layout, desc);
       } finally {
         frame.close();
       }
@@ -325,6 +341,9 @@ export async function runCamera(
       }
       Object.assign(s.info, info);
       s.firstFrameWall ??= lastFrameWall;
+      s.bright.share.push(roundFeature(bright.share));
+      s.bright.thr.push(bright.thr);
+      s.bright.mean_v.push(roundFeature(bright.meanV));
       const u = s.session.frame(
         { tS, grid, dropped: s.drops.push(tS), accel: Number.NaN, torch: torchOn(track) ? 1 : 0, lensId: 0 },
         lastFrameWall - t0,

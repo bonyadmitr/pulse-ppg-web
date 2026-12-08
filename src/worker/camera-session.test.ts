@@ -255,6 +255,11 @@ describe("one measurement per camera (D29, D30)", () => {
     expect(s.of("restart")).toHaveLength(1);
     expect(s.of("done")).toHaveLength(1);
     expect(s.recording(0).restart).toBe("finger gone > 2 s");
+    const first = s.recording(0);
+    const bright = first.bright_share as { share: number[]; thr: number[]; mean_v: number[] };
+    expect(bright.share).toHaveLength(first.input.frames.length);
+    expect(bright.thr).toHaveLength(first.input.frames.length);
+    expect(bright.mean_v).toHaveLength(first.input.frames.length);
     expect(s.sessions()).toBe(2);
     expect(s.of("started")).toHaveLength(2);
     expect(s.settings.torch).toBe(true);
