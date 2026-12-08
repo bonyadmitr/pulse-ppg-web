@@ -564,7 +564,8 @@ a:focus-visible {
   color: var(--good);
 }
 
-.r-quality.fair {
+.r-quality.fair,
+.r-quality.approximate {
   color: var(--fair);
 }
 

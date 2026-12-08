@@ -93,7 +93,7 @@ export interface SessionResult {
   status: "completed" | "failed";
   failure_reason: FailureReason | null;
   pulse_bpm: number | null;
-  quality: "good" | "fair" | null;
+  quality: "good" | "fair" | "approximate" | null;
   rhythm_note: "none" | "irregular_intervals" | "alternating";
   clean_seconds: number;
   beats: { total: number; accepted: number };

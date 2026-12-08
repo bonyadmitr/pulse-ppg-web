@@ -51,11 +51,16 @@ export const FAILURE_SHORT: Record<FailureReason, string> = {
 };
 
 /** The core's quality grade is about the signal the pulse was counted from (short, for the list of measurements). */
-export const QUALITY_TEXT = { good: "сигнал чистый", fair: "сигнал с помехами" } as const;
+export const QUALITY_TEXT = {
+  good: "сигнал чистый",
+  fair: "сигнал с помехами",
+  approximate: "приблизительно",
+} as const;
 /** The same on the result, with what it means for the number. */
 export const QUALITY_LINE = {
   good: "Сигнал чистый — пульс посчитан надёжно",
   fair: "Сигнал с помехами — число может быть менее точным",
+  approximate: "Приблизительно — сигнал был неровным, число взято по устойчивому пульсу за время замера",
 } as const;
 
 export const IRREGULAR_TEXT =
